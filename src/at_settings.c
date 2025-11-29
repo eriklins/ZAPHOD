@@ -42,6 +42,7 @@
 #define AT_SETTINGS_DEFAULT_VSP_SVC_UUID "569a1101b87f490c92cb11ba5ea5167c"
 #define AT_SETTINGS_DEFAULT_VSP_TX_UUID "569a2000b87f490c92cb11ba5ea5167c"
 #define AT_SETTINGS_DEFAULT_VSP_RX_UUID "569a2001b87f490c92cb11ba5ea5167c"
+#define AT_SETTINGS_DEFAULT_VSP_WR_MODE "command"
 #define AT_SETTINGS_MAX_VSP_UUID_LEN 33  /* 32 hex chars + null terminator */
 
 /* Valid I/O capability values */
@@ -190,6 +191,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "vsp_rx_uuid",
 		.default_value = AT_SETTINGS_DEFAULT_VSP_RX_UUID,
 		.max_len = AT_SETTINGS_MAX_VSP_UUID_LEN,
+	},
+	{
+		.name = "vsp_wr_mode",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_WR_MODE,
+		.max_len = 9, /* "response" + null terminator */
 	},
 };
 
@@ -638,6 +644,11 @@ int at_settings_set_string(const char *name, const char *value)
 				return err;
 			}
 		}
+	} else if (strcmp(name, "vsp_wr_mode") == 0) {
+		/* Validate vsp_wr_mode: must be "command" or "response" */
+		if (strcmp(value, "command") != 0 && strcmp(value, "response") != 0) {
+			return -EINVAL;
+		}
 	}
 
 	/* Build full name and save */
@@ -729,6 +740,16 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "32 hex chars (128-bit UUID)", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "vsp_wr_mode") == 0) {
+		/* Return allowed values */
+		if (buffer_size < 20) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "command|response", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

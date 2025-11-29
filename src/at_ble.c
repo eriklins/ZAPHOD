@@ -904,6 +904,10 @@ struct conn_slot {
 	uint16_t vsp_svc_idx; /* VSP service index when mode is active */
 	uint16_t vsp_tx_char_idx; /* VSP TX characteristic index when mode is active */
 	uint16_t vsp_rx_char_idx; /* VSP RX characteristic index when mode is active */
+	/* VSP UART → BLE write state */
+	uint8_t vsp_uart_pending_buffer[512]; /* Buffer for pending UART data to write */
+	size_t vsp_uart_pending_len; /* Total length of pending data */
+	size_t vsp_uart_pending_offset; /* Offset of next chunk to write */
 	uint8_t id;
 	/* GATT cache */
 	struct at_ble_gatt_service services[AT_BLE_MAX_GATT_SERVICES];
@@ -1340,10 +1344,23 @@ static void vsp_uart_forward_handler(struct k_work *work)
 		return;
 	}
 
-	uint8_t uart_buffer[512]; /* Buffer for UART data */
-	size_t uart_len = at_uart_get_raw_bytes(uart_buffer, sizeof(uart_buffer));
+	/* Read new UART data and append to pending buffer */
+	if (slot->vsp_uart_pending_len < sizeof(slot->vsp_uart_pending_buffer)) {
+		size_t available = sizeof(slot->vsp_uart_pending_buffer) - slot->vsp_uart_pending_len;
+		size_t new_data = at_uart_get_raw_bytes(
+			&slot->vsp_uart_pending_buffer[slot->vsp_uart_pending_len], available);
+		slot->vsp_uart_pending_len += new_data;
+	}
 
-	/* Limit to MTU size */
+	/* If no pending data, schedule next check and return */
+	if (slot->vsp_uart_pending_len == 0 || slot->write_in_progress) {
+		if (slot->vsp_mode_active) {
+			k_work_schedule(&vsp_uart_forward_work, K_MSEC(10));
+		}
+		return;
+	}
+
+	/* Calculate MTU size for writes */
 	uint16_t mtu = bt_gatt_get_mtu(slot->conn);
 	if (mtu == 0) {
 		mtu = 23; /* Default ATT MTU */
@@ -1352,26 +1369,78 @@ static void vsp_uart_forward_handler(struct k_work *work)
 	if (mtu > 3) {
 		mtu -= 3;
 	}
-	if (uart_len > mtu) {
-		uart_len = mtu;
+
+	/* Determine write mode */
+	struct at_ble_gatt_char *rx_ch = gatt_find_char(slot, slot->vsp_svc_idx,
+							 slot->vsp_rx_char_idx, NULL);
+	enum at_gatt_write_mode write_mode = AT_GATT_WRITE_MODE_AUTO;
+	bool is_write_without_response = false;
+	
+	if (rx_ch != NULL) {
+		bool has_write = (rx_ch->properties & BT_GATT_CHRC_WRITE) != 0;
+		bool has_write_without_resp = (rx_ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP) != 0;
+		
+		if (has_write && has_write_without_resp) {
+			/* Characteristic supports both - use ATS vsp_wr_mode setting */
+			char vsp_wr_mode[10];
+			int ret = at_settings_get_string("vsp_wr_mode", vsp_wr_mode, sizeof(vsp_wr_mode));
+			if (ret == 0 && strcmp(vsp_wr_mode, "command") == 0) {
+				write_mode = AT_GATT_WRITE_MODE_COMMAND;
+				is_write_without_response = true;
+			} else {
+				/* Default to response or if setting is "response" */
+				write_mode = AT_GATT_WRITE_MODE_REQUEST;
+				is_write_without_response = false;
+			}
+		} else if (has_write_without_resp) {
+			/* Only write without response supported */
+			write_mode = AT_GATT_WRITE_MODE_COMMAND;
+			is_write_without_response = true;
+		} else if (has_write) {
+			/* Only write with response supported */
+			write_mode = AT_GATT_WRITE_MODE_REQUEST;
+			is_write_without_response = false;
+		}
+		/* else: neither supported - will fail in at_ble_gattwrite */
 	}
 
-	/* If we have data, write it to RX characteristic */
-	if (uart_len > 0 && !slot->write_in_progress) {
-		/* Use write without response if available (faster for transparent mode) */
-		struct at_ble_gatt_char *rx_ch = gatt_find_char(slot, slot->vsp_svc_idx,
-								 slot->vsp_rx_char_idx, NULL);
-		enum at_gatt_write_mode write_mode = AT_GATT_WRITE_MODE_AUTO;
-		if (rx_ch != NULL && (rx_ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP)) {
-			write_mode = AT_GATT_WRITE_MODE_COMMAND;
-		}
+	/* Write chunks until all data is sent or we need to wait for a response */
+	while (slot->vsp_uart_pending_offset < slot->vsp_uart_pending_len && !slot->write_in_progress) {
+		/* Calculate chunk size */
+		size_t remaining = slot->vsp_uart_pending_len - slot->vsp_uart_pending_offset;
+		uint16_t chunk_len = (remaining > mtu) ? mtu : (uint16_t)remaining;
 
+		/* Write this chunk */
 		int err = at_ble_gattwrite(slot->id, slot->vsp_svc_idx, slot->vsp_rx_char_idx,
-					   0, false, uart_buffer, (uint16_t)uart_len, write_mode);
+					   0, false,
+					   &slot->vsp_uart_pending_buffer[slot->vsp_uart_pending_offset],
+					   chunk_len, write_mode);
 		if (err != 0) {
 			/* Write failed - silently drop in VSP mode to maintain transparency */
 			/* Could optionally exit VSP mode on persistent errors */
+			/* Clear pending buffer on error to prevent getting stuck */
+			slot->vsp_uart_pending_len = 0;
+			slot->vsp_uart_pending_offset = 0;
+			break;
 		}
+
+		slot->vsp_uart_pending_offset += chunk_len;
+
+		/* For write without response, clear write_in_progress immediately to allow next chunk */
+		/* For write with response, we need to wait for callback */
+		if (is_write_without_response) {
+			/* Write without response is fire-and-forget, clear flag immediately */
+			slot->write_in_progress = false;
+		} else {
+			/* Wait for write response callback before sending next chunk */
+			break;
+		}
+	}
+
+	/* If all pending data has been written, reset the buffer */
+	if (slot->vsp_uart_pending_offset >= slot->vsp_uart_pending_len) {
+		slot->vsp_uart_pending_len = 0;
+		slot->vsp_uart_pending_offset = 0;
 	}
 
 	/* Schedule next check if VSP mode is still active */
@@ -1602,6 +1671,8 @@ static void conn_slot_reset(struct conn_slot *slot)
 	slot->vsp_svc_idx = 0;
 	slot->vsp_tx_char_idx = 0;
 	slot->vsp_rx_char_idx = 0;
+	slot->vsp_uart_pending_len = 0;
+	slot->vsp_uart_pending_offset = 0;
 	slot->pending_pairing_method = AT_PAIRING_METHOD_NONE;
 	slot->pending_pairing_passkey = 0;
 	slot->pending_pairing_oob_local_set = false;
@@ -1626,6 +1697,8 @@ static struct conn_slot *conn_slot_alloc(uint8_t *out_id)
 			conn_slots[i].vsp_svc_idx = 0;
 			conn_slots[i].vsp_tx_char_idx = 0;
 			conn_slots[i].vsp_rx_char_idx = 0;
+			conn_slots[i].vsp_uart_pending_len = 0;
+			conn_slots[i].vsp_uart_pending_offset = 0;
 			if (out_id) {
 				*out_id = i;
 			}
@@ -1922,9 +1995,20 @@ static void process_gatt_write_result_work(struct k_work *work)
 				 gatt_write_result.slot_id);
 			at_uart_send_line(msg);
 		}
+	} else {
+		/* In VSP mode, if write failed, clear pending buffer to prevent getting stuck */
+		if (gatt_write_result.err != 0) {
+			slot->vsp_uart_pending_len = 0;
+			slot->vsp_uart_pending_offset = 0;
+		}
 	}
 
 	slot->write_in_progress = false;
+
+	/* If in VSP mode and there's more pending data, trigger another write */
+	if (slot->vsp_mode_active && slot->vsp_uart_pending_offset < slot->vsp_uart_pending_len) {
+		k_work_schedule(&vsp_uart_forward_work, K_NO_WAIT);
+	}
 }
 
 static void process_gatt_notify_work(struct k_work *work)
@@ -3066,11 +3150,6 @@ int at_ble_gattwrite(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint1
 		bool has_write_without_resp = (ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP) != 0;
 
 		if (!has_write && !has_write_without_resp) {
-			slot->write_in_progress = false;
-			return -EOPNOTSUPP;
-		}
-
-		if (mode != AT_GATT_WRITE_MODE_AUTO && !(has_write && has_write_without_resp)) {
 			slot->write_in_progress = false;
 			return -EOPNOTSUPP;
 		}

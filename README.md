@@ -45,7 +45,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
 - `AT S ?` or `ATS ?` - List all available configuration parameter names
   - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
-  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable`
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode`
 - `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success
@@ -77,6 +77,25 @@ This project implements an interrupt-driven AT command interface over UART, prov
      - Example: `ATS bondable=?` returns the current bondable setting
      - Example: `ATS bondable=n` disables bonding
      - Example: `ATS bondable=y` enables bonding
+  - `vsp_svc_uuid` - VSP (Virtual Serial Port) service UUID (string setting, default: `569a1101b87f490c92cb11ba5ea5167c`, format: 32 hex characters for 128-bit UUID)
+     - Example: `ATS vsp_svc_uuid=?` returns the current VSP service UUID
+     - Example: `ATS vsp_svc_uuid=569a1101b87f490c92cb11ba5ea5167c` sets the VSP service UUID
+  - `vsp_tx_uuid` - VSP TX characteristic UUID for receiving data from BLE (string setting, default: `569a2000b87f490c92cb11ba5ea5167c`, format: 32 hex characters for 128-bit UUID)
+     - This characteristic should support notifications or indications
+     - Example: `ATS vsp_tx_uuid=?` returns the current VSP TX UUID
+     - Example: `ATS vsp_tx_uuid=569a2000b87f490c92cb11ba5ea5167c` sets the VSP TX UUID
+  - `vsp_rx_uuid` - VSP RX characteristic UUID for sending data to BLE (string setting, default: `569a2001b87f490c92cb11ba5ea5167c`, format: 32 hex characters for 128-bit UUID)
+     - This characteristic should support write with response or write without response
+     - Example: `ATS vsp_rx_uuid=?` returns the current VSP RX UUID
+     - Example: `ATS vsp_rx_uuid=569a2001b87f490c92cb11ba5ea5167c` sets the VSP RX UUID
+  - `vsp_wr_mode` - VSP write mode preference when RX characteristic supports both write types (string setting, default: `command`, values: `command|response`)
+     - `command` - Use write without response (faster, lower latency, default)
+     - `response` - Use write with response (more reliable, with acknowledgment)
+     - This setting only applies when the RX characteristic supports both write with response and write without response
+     - If the characteristic only supports one type, that type is used regardless of this setting
+     - Example: `ATS vsp_wr_mode=?` returns the current VSP write mode (`command` or `response`)
+     - Example: `ATS vsp_wr_mode=command` sets write mode to command (write without response)
+     - Example: `ATS vsp_wr_mode=response` sets write mode to response (write with response)
 
 ### BLE Central Role Commands
 
@@ -292,6 +311,39 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Returns `OK` immediately if the unsubscribe request was queued
   - When the controller confirms removal, a `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` event is emitted
 
+#### Virtual Serial Port (VSP) Commmands
+
+- `AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral and activate VSP (Virtual Serial Port) mode
+  - `mac=<addr>` - MAC address of the peripheral to connect to (12-digit hex, e.g., `00112233445566`, mandatory)
+  - `phy=1mphy|lecoded` - Select PHY for connection (optional, default: `1mphy` if not specified)
+    - `1mphy` - Use 1M PHY (1 Mbps data rate)
+    - `lecoded` - Use LE Coded PHY (extended range with FEC)
+  - `type=0|1` - Address type (optional, default: `1`)
+    - `0` - Public device address (`BT_ADDR_LE_PUBLIC`)
+    - `1` - Random device address (`BT_ADDR_LE_RANDOM`, default)
+  - Returns `OK` immediately if the command is properly formatted (connection is attempted asynchronously)
+  - On successful connection, automatically:
+    - Requests MTU exchange
+    - Queries the GATT table
+    - Checks for VSP service UUID (configured via `ATS vsp_svc_uuid`)
+    - Checks for VSP TX characteristic UUID (configured via `ATS vsp_tx_uuid`)
+    - Checks for VSP RX characteristic UUID (configured via `ATS vsp_rx_uuid`)
+    - Subscribes to TX characteristic for notifications/indications
+    - Activates transparent VSP mode
+  - On successful VSP mode activation, sends `VSP_MODE_ACTIVE id=<slot>` asynchronously
+  - On connection failure, sends `Could not connect to <addr> (id=<slot> err=<errorcode>)` asynchronously
+  - On VSP service/characteristic not found, sends error messages (e.g., `VSP_SVC_NOT_FOUND`, `VSP_TX_NOT_FOUND`, `VSP_RX_NOT_FOUND`)
+  - **VSP Mode Behavior:**
+    - Once active, the UART becomes a transparent link to the BLE characteristics
+    - Data received from the TX characteristic is forwarded directly to UART as raw bytes (no formatting)
+    - Data received from UART is forwarded directly to the RX characteristic as raw bytes (no AT command parsing)
+    - AT command parsing is disabled while VSP mode is active
+    - Normal GATT messages (e.g., `GATTWRITE`, `GATTSUB`) are suppressed in VSP mode
+    - Only error messages are shown if something goes wrong
+    - VSP mode remains active until the connection is disconnected or the subscription is removed
+    - On disconnect or subscription removal, sends `VSP_MODE_INACTIVE id=<slot>,reason=<reason>` asynchronously
+  - Example: `AT+VSPCON mac=00112233445566` connects and activates VSP mode if all required characteristics are found
+
 ### Asynchronous Events
 
 - `CONNECTED id=<slot>,mac=<addr>` - Sent when a connection attempt succeeds
@@ -319,6 +371,12 @@ This project implements an interrupt-driven AT command interface over UART, prov
 - `PAIRING_FAILED id=<slot>,mac=<addr>,reason=<code>` - Sent when pairing fails
 - `Could not initiate connection to <addr> (id=<slot> err=<errorcode>)` - Sent when `bt_conn_le_create()` fails immediately
 - `Could not connect to <addr> (id=<slot> err=<errorcode>)` - Sent when the controller reports a failed connection attempt
+- `VSP_MODE_ACTIVE id=<slot>` - Sent when VSP mode is successfully activated after `AT+VSPCON`
+- `VSP_MODE_INACTIVE id=<slot>,reason=<reason>` - Sent when VSP mode is deactivated (reasons: `disconnected`, `unsubscribed`)
+- `VSP_SVC_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP service UUID is not found in the GATT table
+- `VSP_TX_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP TX characteristic UUID is not found in the VSP service
+- `VSP_RX_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP RX characteristic UUID is not found in the VSP service
+- `VSP_MODE_ERROR id=<slot>,err=<error>` - Sent when VSP mode activation fails (e.g., `tx_char_no_notify`, `subscribe_failed`)
 
 ### Command Format
 
@@ -437,9 +495,24 @@ justworks\r
 AT S iocap=justworks|passkey_entry|passkey_display\r
 OK\r
 
+AT S vsp_svc_uuid=?\r
+569a1101b87f490c92cb11ba5ea5167c\r
+
+AT S vsp_tx_uuid=?\r
+569a2000b87f490c92cb11ba5ea5167c\r
+
+AT S vsp_rx_uuid=?\r
+569a2001b87f490c92cb11ba5ea5167c\r
+
 AT+LECON mac=00112233445566\r
 OK\r
 CONNECTED id=0,mac=00112233445566\r
+
+AT+VSPCON mac=00112233445566\r
+OK\r
+CONNECTED id=0,mac=00112233445566\r
+VSP_MODE_ACTIVE id=0\r
+[VSP mode active - UART is now transparent link to BLE characteristics]\r
 
 AT+REQMTU id=0\r
 OK\r
@@ -490,6 +563,7 @@ Supported commands:\r
   AT+LEFILTERX\r
   AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
   AT+LECONX [id=<n>]\r
+  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
   AT+PAIR id=<n>[,level=2|3|4]\r
   AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>\r
   AT+BONDDEL mac=<addr>[,type=0|1]\r
