@@ -38,6 +38,11 @@
 /* I/O capability default */
 #define AT_SETTINGS_DEFAULT_IOCAP "justworks"
 #define AT_SETTINGS_MAX_IOCAP_LEN 128
+/* VSP UUID defaults (128-bit UUID as 32 hex characters) */
+#define AT_SETTINGS_DEFAULT_VSP_SVC_UUID "569a1101b87f490c92cb11ba5ea5167c"
+#define AT_SETTINGS_DEFAULT_VSP_TX_UUID "569a2000b87f490c92cb11ba5ea5167c"
+#define AT_SETTINGS_DEFAULT_VSP_RX_UUID "569a2001b87f490c92cb11ba5ea5167c"
+#define AT_SETTINGS_MAX_VSP_UUID_LEN 33  /* 32 hex chars + null terminator */
 
 /* Valid I/O capability values */
 static const char *const iocap_valid_values[] = {
@@ -170,6 +175,21 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "bondable",
 		.default_value = "y",
 		.max_len = 4, /* "yes" or "no" */
+	},
+	{
+		.name = "vsp_svc_uuid",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_SVC_UUID,
+		.max_len = AT_SETTINGS_MAX_VSP_UUID_LEN,
+	},
+	{
+		.name = "vsp_tx_uuid",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_TX_UUID,
+		.max_len = AT_SETTINGS_MAX_VSP_UUID_LEN,
+	},
+	{
+		.name = "vsp_rx_uuid",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_RX_UUID,
+		.max_len = AT_SETTINGS_MAX_VSP_UUID_LEN,
 	},
 };
 
@@ -492,6 +512,32 @@ static int validate_bondable_value(const char *value)
 	return -EINVAL;
 }
 
+/* Validate UUID value - must be exactly 32 hex characters (128-bit UUID) */
+static int validate_uuid_value(const char *value)
+{
+	if (value == NULL) {
+		return -EINVAL;
+	}
+
+	size_t len = strlen(value);
+
+	/* UUID must be exactly 32 hex characters */
+	if (len != 32) {
+		return -EINVAL;
+	}
+
+	/* Check that all characters are hex digits */
+	for (size_t i = 0; i < len; i++) {
+		char c = value[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+		      (c >= 'A' && c <= 'F'))) {
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+
 /* Validate iocap value - checks each pipe-separated token */
 static int validate_iocap_value(const char *value)
 {
@@ -583,6 +629,15 @@ int at_settings_set_string(const char *name, const char *value)
 		if (err < 0) {
 			return err;
 		}
+	} else if (strcmp(name, "vsp_tx_uuid") == 0 || strcmp(name, "vsp_rx_uuid") == 0 ||
+		   strcmp(name, "vsp_svc_uuid") == 0) {
+		/* Allow empty string (unset) or valid 32-char hex UUID */
+		if (strlen(value) > 0) {
+			err = validate_uuid_value(value);
+			if (err < 0) {
+				return err;
+			}
+		}
 	}
 
 	/* Build full name and save */
@@ -649,6 +704,18 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "y|Y|n|N", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	/* Handle VSP UUID settings - return format description */
+	if (strcmp(name, "vsp_svc_uuid") == 0 || strcmp(name, "vsp_tx_uuid") == 0 ||
+	    strcmp(name, "vsp_rx_uuid") == 0) {
+		/* Return format description */
+		if (buffer_size < 32) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "32 hex chars (128-bit UUID)", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}
