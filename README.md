@@ -1,2 +1,555 @@
-# zaphod
-ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations &amp; Devices
+# ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices
+
+A Zephyr-based AT command interface application for BLE modules.
+
+## Overview
+
+This project implements an interrupt-driven AT command interface over UART, providing a clean API for controlling and querying a BLE module. The implementation uses a work queue architecture for asynchronous command processing, ensuring responsive operation even during long-running tasks.
+
+## AT Commands
+
+### Basic Commands
+
+- `AT` - Test command, returns `OK`
+- `AT Z` or `ATZ` - Software reset of the module
+- `AT I <n>` or `ATI<n>` - Get information/configuration (parameter required)
+  - Basic app information (1-9):
+    - `1` - Returns identifier string
+    - `2` - Returns board identifier
+    - `3` - Returns application version information (major.minor format)
+    - `4` - Returns Zephyr kernel version
+  - BLE-related settings (10+):
+    - `10` - Returns BLE MAC address (XXXXXXXXXXXX format, no colons)
+    - `11` - Returns supported PHY bitmask (bit0=1M, bit1=2M, bit2=LE Coded)
+    - `12` - Returns maximum simultaneous connections (`CONFIG_BT_MAX_CONN`)
+    - `13` - Returns bonding database size (`CONFIG_BT_MAX_PAIRED`)
+- `AT S <name>=<value>` or `ATS <name>=<value>` - Set configuration parameter (non-volatile storage)
+  - `<name>` - Configuration parameter name (lowercase, e.g., `scan_interval`, `scan_window`)
+  - `<value>` - Value to set
+  - Returns `OK` on success
+  - Example: `AT S scan_interval=96` sets scan interval to 96
+- `AT S <name>=?` or `ATS <name>=?` - Query configuration parameter value
+  - `<name>` - Configuration parameter name (lowercase, e.g., `scan_interval`, `scan_window`)
+  - Returns the current value (no "OK" prefix)
+  - Example: `AT S scan_interval=?` returns the current scan interval value
+- `AT S <name>?` or `ATS <name>?` - Query configuration parameter range (min/default/max)
+  - `<name>` - Configuration parameter name (lowercase, e.g., `scan_interval`, `scan_window`)
+  - Returns the min, default, and max values in the format `<min>...<default>...<max>` (no "OK" prefix)
+  - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
+- `AT S ?` or `ATS ?` - List all available configuration parameter names
+  - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap`
+- `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
+  - Resets all settings to their default values and saves them to non-volatile storage
+  - Returns `OK` on success
+  - Example: `AT S restore` restores all settings to defaults
+- **Configuration Parameters:**
+  - `scan_interval` - BLE scan interval (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
+  - `scan_window` - BLE scan window (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be <= scan_interval)
+  - `scan_interval_coded` - BLE scan interval for coded PHY (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
+  - `scan_window_coded` - BLE scan window for coded PHY (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be <= scan_interval_coded)
+  - `tx_power` - BLE TX power (in dBm, default: 0, range: -20 to +8)
+  - `slave_latency` - BLE connection slave latency (default: 0, range: 0-499)
+  - `conn_timeout` - BLE connection creation timeout (in seconds, default: 30, range: 1-655)
+  - `sup_timeout` - BLE connection supervision timeout (in units of 10ms, default: 400 = 4000ms, range: 10-3200)
+  - `conn_int_min` - BLE connection interval minimum (in units of 1.25ms, default: 24 = 30ms, range: 6-3200, must be <= conn_int_max)
+  - `conn_int_max` - BLE connection interval maximum (in units of 1.25ms, default: 40 = 50ms, range: 6-3200, must be >= conn_int_min)
+  - `iocap` - BLE I/O capability for pairing (string setting, default: `justworks`, values: `justworks`, `passkey_entry`, `passkey_display`, `passkey_compare`, `out-of-band`, multiple values can be separated by `|`)
+     - `justworks` - No input/output capability (Just Works pairing)
+     - `passkey_entry` - Keyboard-only capability (enter passkey on this device)
+     - `passkey_display` - Display-only capability (display passkey on this device)
+     - `passkey_compare` - Display Yes/No capability (numeric comparison - display and confirm passkey)
+     - `out-of-band` - Out-of-band pairing support
+     - Multiple values can be specified pipe-separated (e.g., `ATS iocap=justworks|passkey_entry|passkey_display`)
+     - Example: `ATS iocap=?` returns the current I/O capability setting
+     - Example: `ATS iocap=justworks|passkey_entry` sets multiple I/O capabilities
+  - `bondable` - Enable/disable bonding support (string setting, default: `y`, values: `y|Y|n|N`)
+     - `y` or `Y` - Enable bonding (default)
+     - `n` or `N` - Disable bonding
+     - When bonding is disabled, pairing will not create bonds even if both devices support it
+     - Example: `ATS bondable=?` returns the current bondable setting
+     - Example: `ATS bondable=n` disables bonding
+     - Example: `ATS bondable=y` enables bonding
+
+### BLE Central Role Commands
+
+#### Scan Commands
+
+- `AT+LESCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]` - Start BLE scanning for advertisements
+  - `t=<n>` - Timeout in seconds (optional, default: 0 = scan indefinitely if not specified)
+  - `phy=1mphy|lecoded|both` - Select PHY for scanning (optional, default: `1mphy` if not specified)
+    - `1mphy` - Use 1M PHY (1 Mbps data rate)
+    - `lecoded` - Use LE Coded PHY (extended range with FEC)
+    - `both` - Scan on both 1M PHY and LE Coded PHY
+  - `fmt=short|ext` - Control advertisement output verbosity (`short` suppresses the metadata trailer, `ext` includes PHY/DS/C/S/D/SR/E/INT/SID details; default: `short`)
+  - Multiple parameters can be combined with commas (e.g., `t=10,phy=lecoded,fmt=ext`)
+  - Returns `OK` on success
+  - Automatically stops after timeout if specified
+- `AT+LESCANX` - Stop BLE scanning
+  - Returns `OK` on success
+- `AT+LEFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]` - Set scan filter
+  - `rssi=<n>` - Filter advertisements by RSSI (only show RSSI >= -n dBm)
+  - `mac=<addr>` - Filter advertisements by MAC address (12-digit hex, e.g., `AABBCCDDEEFF`)
+  - `name=<name>` - Filter advertisements by device name (e.g., `name="Device Name"` or `name=DeviceName`)
+  - `dups=yes|no` - Control duplicate advertisement filtering (`yes` = show duplicates, `no` = suppress duplicates, default: `yes`)
+  - Multiple filters can be combined with commas (e.g., `rssi=50,mac=AABBCCDDEEFF,name="MyDevice",dups=no`)
+  - Example: `AT+LEFILTER rssi=50` filters to show only advertisements with RSSI >= -50 dBm
+  - Example: `AT+LEFILTER mac=AABBCCDDEEFF` filters to show only advertisements from the specified MAC address
+  - Example: `AT+LEFILTER name="MyDevice"` filters to show only advertisements with the specified device name
+  - Example: `AT+LEFILTER dups=no` suppresses duplicate advertisements
+  - Returns `OK` on success
+- `AT+LEFILTERX` - Clear all scan filters (RSSI, MAC address, name, and duplicate setting)
+  - Returns `OK` on success
+
+#### Connect Commands
+
+- `AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral (multiple simultaneous connections supported up to `CONFIG_BT_MAX_CONN`)
+  - `mac=<addr>` - MAC address of the peripheral to connect to (12-digit hex, e.g., `00112233445566`, mandatory)
+  - `phy=1mphy|lecoded` - Select PHY for connection (optional, default: `1mphy` if not specified)
+    - `1mphy` - Use 1M PHY (1 Mbps data rate)
+    - `lecoded` - Use LE Coded PHY (extended range with FEC)
+  - `type=0|1` - Address type (optional, default: `1`)
+    - `0` - Public device address (`BT_ADDR_LE_PUBLIC`)
+    - `1` - Random device address (`BT_ADDR_LE_RANDOM`, default)
+  - Returns `OK` immediately if the command is properly formatted (connection is attempted asynchronously)
+  - On successful connection, sends `CONNECTED id=<slot>,mac=<addr>` asynchronously
+  - On connection failure, sends `Could not connect to <addr> (id=<slot> err=<errorcode>)` asynchronously
+- `AT+LECONX [id=<slot>]` - Disconnect an active BLE connection
+  - `id=<slot>` - Optional connection slot index; if omitted, the first active connection is disconnected
+  - Returns `OK` if a disconnect was initiated, `ERROR` if the requested connection does not exist
+  - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
+
+#### Pairing Commands
+
+- `AT+PAIR id=<slot>[,level=2|3|4]` - Initiate BLE pairing
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `level=2|3|4` - Optional security level (default: `2` if not specified)
+    - `2` - Encryption only (`BT_SECURITY_L2`), requires `justworks` in `iocap` setting
+    - `3` - Encryption with authentication/MITM (`BT_SECURITY_L3`), requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band` in `iocap` setting
+    - `4` - Secure Connections with 128-bit key (`BT_SECURITY_L4`), requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band` in `iocap` setting
+    - The requested security level must be compatible with the current `iocap` setting; otherwise returns `ERROR: Security level not compatible with iocap setting`
+  - Returns `OK` immediately if pairing is initiated
+  - Pairing events are sent asynchronously (see Asynchronous Events section below)
+  - Example: `AT+PAIR id=0` - Start pairing with default security level (L2)
+  - Example: `AT+PAIR id=0,level=3` - Start pairing with authentication (L3)
+- `AT+PAIRRESP id=<slot>,<response>` - Respond to a pairing request
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `<response>` - One of the following response types:
+    - `passkey=<n>` - Provide a passkey for passkey entry pairing (6-digit number, 0-999999)
+    - `y` or `Y` - Accept/confirm pairing (works for Just Works, passkey display, and passkey confirm)
+    - `n` or `N` - Reject pairing
+    - `<32hex>` - 32-digit hex string (16 bytes) for out-of-band pairing data (used for both local and remote OOB)
+  - Returns `OK` immediately if response is sent
+  - Example: `AT+PAIRRESP id=0,y` - Accept a Just Works pairing confirmation
+  - Example: `AT+PAIRRESP id=0,passkey=123456` - Provide passkey for passkey entry pairing
+  - Example: `AT+PAIRRESP id=0,n` - Reject a pairing request
+  - Example: `AT+PAIRRESP id=0,00112233445566778899AABBCCDDEEFF` - Provide OOB data for out-of-band pairing
+
+#### Bonding Commands
+
+- `AT+BONDTEST mac=<addr>` - Test if bonding information exists for a given MAC address
+  - `mac=<addr>` - MAC address to test (12-digit hex, e.g., `00112233445566`, mandatory)
+  - Returns `BOND_EXISTS` if a bond exists for the given address (checks both public and random address types), `BOND_NOT_FOUND` if no bond exists, or `ERROR` on invalid parameters
+  - Example: `AT+BONDTEST mac=00112233445566` - Test if bond exists for device
+- `AT+BONDLIST` - List all bonded devices
+  - Returns `OK` immediately
+  - Sends `BOND mac=<addr>,type=<n>` for each bonded device (asynchronously)
+  - Sends `BONDLIST count=<n>` as the final line with the total number of bonds
+  - Example output:
+    ```
+    OK
+    BONDLIST count=2
+    BOND mac=00112233445566,type=1
+    BOND mac=AABBCCDDEEFF,type=0
+    ```
+  - If no bonds exist, only `BONDLIST count=0` is sent
+- `AT+BONDDEL mac=<addr>` or `AT+BONDDEL all` - Delete a bonded device from the bond database
+  - `mac=<addr>` - MAC address of the bonded device to delete (12-digit hex, e.g., `00112233445566`)
+  - `all` - Delete all bonded devices from the bond database
+  - Either `mac=<addr>` or `all` must be specified (but not both)
+  - Returns `OK` on success, `ERROR` if the bond was not found (for `mac=<addr>`) or on error (for `all`)
+  - Example: `AT+BONDDEL mac=00112233445566` - Delete bond for specific device
+  - Example: `AT+BONDDEL all` - Delete all bonds from the database
+
+**Note:** Bonding happens automatically during pairing when both devices support it. The `PAIRING_COMPLETE` event indicates whether bonding occurred (`bonded=yes` or `bonded=no`). Bonded devices store the Long Term Key (LTK), Identity Resolving Key (IRK) if privacy is used, and the device address, allowing secure reconnection without re-pairing (though re-authentication may still be required for MITM-protected connections).
+
+**Bond Database Management:** When the bond database reaches its maximum capacity (`CONFIG_BT_MAX_PAIRED`), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use `AT+BONDDEL` to remove unwanted bonds before the database fills up, or increase `CONFIG_BT_MAX_PAIRED` if more capacity is needed.
+
+#### GATT Commands
+
+- `AT+GATTQUERY id=<slot>` - Discover and print the peer's GATT table on the specified connection slot
+  - `id=<slot>` - Connection slot index to query (mandatory)
+  - Returns `OK` immediately if discovery started
+  - On success prints `GATT id=<slot>,status=OK,services=<count>,chars=<count>,descs=<count>` followed by the hierarchy `svc[i]`, `char[i]`, `desc[i]` with handles and UUIDs that can be referenced in later commands
+  - On error prints `GATT id=<slot>,status=ERROR,err=<code>`
+- `AT+GATTREAD id=<slot>,svc=<n>,char=<n>[,desc=<n>][,fmt=hex|asc]` - Read a characteristic or descriptor value
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `svc=<n>` - Service index from GATT table (mandatory)
+  - `char=<n>` - Characteristic index within the service (mandatory)
+  - `desc=<n>` - Optional descriptor index within the characteristic; if omitted, reads the characteristic value
+  - `fmt=hex|asc` - Optional format specifier (default: `hex`)
+    - `fmt=hex` - Data is returned as an ASCII hex string (e.g., `data=010203`)
+    - `fmt=asc` - Data is returned as an ASCII string in double quotes (e.g., `data="Hello"`)
+  - Multiple parameters are separated by commas (e.g., `id=0,svc=0,char=1` or `id=0,svc=0,char=1,desc=0,fmt=asc`)
+  - Returns `OK` immediately if read started
+  - On success sends `GATTREAD id=<slot>,status=OK,data=<hex>|"<ascii>"` asynchronously with the read data
+  - On error sends `GATTREAD id=<slot>,status=ERROR,err=<code>` asynchronously
+  - Example: `AT+GATTREAD id=0,svc=0,char=1` reads characteristic value at service 0, characteristic 1 (returns hex format)
+  - Example: `AT+GATTREAD id=0,svc=0,char=1,fmt=asc` reads characteristic value at service 0, characteristic 1 (returns ASCII format)
+  - Example: `AT+GATTREAD id=0,svc=0,char=1,desc=0` reads descriptor 0 of characteristic 1 in service 0
+- `AT+GATTWRITE id=<slot>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|"<ascii>"` - Write to a characteristic or descriptor value
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `svc=<n>` - Service index from GATT table (mandatory)
+  - `char=<n>` - Characteristic index within the service (mandatory)
+  - `desc=<n>` - Optional descriptor index within the characteristic; if omitted, writes to the characteristic value
+  - `wr=r|c` - Optional write behavior override (only valid for characteristics that support both `wrr` and `wrc`; default: automatic selection)
+    - `wr=r` - Force write with request/response (`wrr`)
+    - `wr=c` - Force write command (`wrc`)
+    - Using `wr=` on descriptors or on characteristics lacking either property returns `ERROR`
+  - `fmt=hex|asc` - Optional format specifier (default: `hex`)
+    - `fmt=hex` - Data is provided as an ASCII hex string (e.g., `data=010203`)
+    - `fmt=asc` - Data is provided as an ASCII string in double quotes (e.g., `data="Hello World"`)
+  - `data=<hex>` or `data="<ascii>"` - Data to write (mandatory)
+    - For `fmt=hex` (default): ASCII hex string (e.g., `data=010203` for bytes 0x01, 0x02, 0x03)
+    - For `fmt=asc`: ASCII string in double quotes, can contain spaces (e.g., `data="Hello World"`)
+  - Multiple parameters are separated by commas (e.g., `id=0,svc=0,char=1,data=010203` or `id=0,svc=0,char=1,fmt=asc,data="Hello"`)
+  - Returns `OK` immediately if write started
+  - On success sends `GATTWRITE id=<slot>,status=OK` asynchronously
+  - On error sends `GATTWRITE id=<slot>,status=ERROR,err=<code>` asynchronously
+  - The write method (with response vs. without response) is automatically selected based on the characteristic's properties
+  - Example: `AT+GATTWRITE id=0,svc=0,char=1,data=010203` writes bytes 0x01, 0x02, 0x03 to characteristic value at service 0, characteristic 1
+  - Example: `AT+GATTWRITE id=0,svc=0,char=1,fmt=asc,data="Hello"` writes the ASCII string "Hello" to characteristic value at service 0, characteristic 1
+  - Example: `AT+GATTWRITE id=0,svc=0,char=1,wr=c,data=01` forces a write command on a characteristic that supports both `wrr` and `wrc`
+  - Example: `AT+GATTWRITE id=0,svc=0,char=1,desc=0,data=FF` writes byte 0xFF to descriptor 0 of characteristic 1 in service 0
+- `AT+GATTSUB id=<slot>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]` - Subscribe to notifications/indications for a characteristic value
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `svc=<n>` - Service index from GATT table (mandatory)
+  - `char=<n>` - Characteristic index within the service (mandatory)
+  - `type=not|ind|both` - Optional selector for the CCC bits to enable (default: `not`)
+    - `not` - Enable notifications (requires characteristic `props` to include `not`)
+    - `ind` - Enable indications (requires characteristic `props` to include `ind`)
+    - `both` - Enables both notifications and indications when supported
+    - Using `type=ind` or `type=both` on a characteristic without the respective property returns `ERROR`
+  - `fmt=hex|asc` - Optional output format for asynchronous `GATTN` events (default: `hex`)
+    - `hex` - Notification payloads are emitted as hex strings (`data=<hex>`)
+    - `asc` - Notification payloads are emitted as ASCII strings with quotes (`data="<ascii>"`), escaping non-printable bytes as `\xXX`
+  - Requires the characteristic to expose a Client Characteristic Configuration descriptor (`0x2902`)
+  - Returns `OK` immediately if the subscription is queued
+  - On success sends `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ON,type=<mode>` asynchronously
+  - On subscription failure sends `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ERROR,err=<code>`
+  - Incoming notifications/indications are reported asynchronously as `GATTN ...` events (see below)
+- `AT+GATTSUBX id=<slot>,svc=<n>,char=<n>` - Unsubscribe from notifications/indications for a characteristic value
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `svc=<n>` - Service index from GATT table (mandatory)
+  - `char=<n>` - Characteristic index within the service (mandatory)
+  - Returns `OK` immediately if the unsubscribe request was queued
+  - When the controller confirms removal, a `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` event is emitted
+
+### Asynchronous Events
+
+- `CONNECTED id=<slot>,mac=<addr>` - Sent when a connection attempt succeeds
+- `DISCONNECTED id=<slot>,reason=0x<reason>` - Sent when a connection is terminated
+- `GATT id=<slot>,status=OK,services=<count>,chars=<count>,descs=<count>` (plus the printed GATT table hierarchy and an `ENDGATT` marker) - Sent when `AT+GATTQUERY` completes successfully
+- `GATT id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTQUERY` fails or is aborted
+- `GATTREAD id=<slot>,status=OK,data=<hex>|"<ascii>"` - Sent when `AT+GATTREAD` completes successfully, contains the read data as a hex string or ASCII string in double quotes (depending on `fmt` parameter)
+- `GATTREAD id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTREAD` fails
+- `GATTWRITE id=<slot>,status=OK` - Sent when `AT+GATTWRITE` completes successfully
+- `GATTWRITE id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTWRITE` fails
+- `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ON,type=<mode>` - Sent when `AT+GATTSUB` enables notifications/indications
+- `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ERROR,err=<code>` - Sent when a subscription attempt fails
+- `GATTN id=<slot>,svc=<n>,char=<n>,type=<mode>,data=<hex|"ascii">` - Sent when a subscribed characteristic produces a notification or indication (format depends on `fmt` when subscribing)
+- `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` - Sent when a subscription is removed (either locally or by the peer)
+- `PAIRING_SECURITY_CHANGED id=<slot>,mac=<addr>,level=<n>` - Sent when security level changes successfully during pairing
+- `PAIRING_SECURITY_CHANGED id=<slot>,mac=<addr>,level=<n>,err=<code>` - Sent when security level change fails during pairing
+- `PAIRING_CANCELLED id=<slot>,mac=<addr>` - Sent when pairing is cancelled
+- `PAIRING_CONFIRM id=<slot>,mac=<addr>` - Sent when Just Works pairing confirmation is required (respond with `AT+PAIRRESP id=<slot>,y` or `AT+PAIRRESP id=<slot>,n`)
+- `PAIRING_PASSKEY_DISPLAY id=<slot>,mac=<addr>,passkey=<n>` - Sent when a passkey needs to be displayed (6-digit passkey shown, respond with `AT+PAIRRESP id=<slot>,y` or `AT+PAIRRESP id=<slot>,n`)
+- `PAIRING_PASSKEY_ENTRY id=<slot>,mac=<addr>` - Sent when a passkey needs to be entered (respond with `AT+PAIRRESP id=<slot>,passkey=<n>`)
+- `PAIRING_PASSKEY_CONFIRM id=<slot>,mac=<addr>,passkey=<n>` - Sent when numeric comparison pairing requires confirmation (respond with `AT+PAIRRESP id=<slot>,y` or `AT+PAIRRESP id=<slot>,n`)
+- `PAIRING_OOB_REQUEST id=<slot>,mac=<addr>[,oob_type=local|remote|both]` - Sent when out-of-band pairing data is required (respond with `AT+PAIRRESP id=<slot>,<32hex>`)
+- `PAIRING_COMPLETE id=<slot>,mac=<addr>,bonded=yes|no` - Sent when pairing completes successfully
+- `PAIRING_FAILED id=<slot>,mac=<addr>,reason=<code>` - Sent when pairing fails
+- `Could not initiate connection to <addr> (id=<slot> err=<errorcode>)` - Sent when `bt_conn_le_create()` fails immediately
+- `Could not connect to <addr> (id=<slot> err=<errorcode>)` - Sent when the controller reports a failed connection attempt
+
+### Command Format
+
+- Commands are terminated with `\r` (carriage return)
+- Responses are also terminated with `\r`
+- Empty lines are ignored
+- Commands are case-insensitive (automatically converted to uppercase)
+- Spaces after "AT" are optional (e.g., `AT Z` and `ATZ` are equivalent)
+- Spaces after "AT" in extended commands are also optional (e.g., `AT+HELP` and `AT +HELP` are equivalent)
+- **A space is required between the command name and any parameters** (e.g., `ATI 1` is valid, but `ATI1` is not; `AT+LEFILTER rssi=50` is valid, but `AT+LEFILTERrssi=50` is not)
+- Commands that return data (e.g., `ATI <n>`) do not include an "OK" prefix
+  - During BLE scanning, advertisement data is output in real-time:
+  - `fmt=short` (default) emits `ADV/SCN: MAC=<address> TYPE=<n> RSSI=<rssi> LEN=<len> [NAME="<name>"] [DATA=<ad_data>]`
+  - `fmt=ext` extends the line with `DS=<status> C:<0/1> S:<0/1> D:<0/1> SR:<0/1> E:<0/1> PHY=<primary>/<secondary> INT=<n> SID=<id>`
+  - `TYPE` corresponds to the Bluetooth LE address type: `0` public, `1` random, `2` public identity, `3` random identity
+
+## Usage Example
+
+1. Connect to the UART at 115200 baud
+2. Send commands terminated with `\r`:
+
+```
+AT\r
+OK\r
+
+AT I 1\r
+ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices
+
+AT I 2\r
+BL54L15_DVK\r
+
+AT I 3\r
+1.0\r
+
+AT I 4\r
+4.3.99\r
+
+AT I 10\r
+XXXXXXXXXXXX\r
+
+AT I 11\r
+7\r
+
+AT I 12\r
+8\r
+
+AT+LESCAN t=10\r
+OK\r
+ADV: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06] [03:10] [09:FF]\r
+SCN: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06]\r
+
+AT+LESCAN phy=lecoded\r
+OK\r
+
+AT+LESCAN t=10,phy=both\r
+OK\r
+
+AT+LESCAN t=5,fmt=ext\r
+OK\r
+ADV: MAC=112233445566 RSSI=-58 LEN=12 NAME="Beacon" DATA=[09:42] DS=0 C:1 S:1 D:0 SR:0 E:0 PHY=1M/- INT=16 SID=0\r
+
+AT+LESCANX\r
+OK\r
+
+AT+LECON mac=00112233445566\r
+OK\r
+
+AT+LECON mac=00112233445566,phy=lecoded\r
+OK\r
+
+AT+LEFILTER rssi=50\r
+OK\r
+
+AT+LEFILTER mac=AABBCCDDEEFF\r
+OK\r
+
+AT+LEFILTER rssi=50,mac=AABBCCDDEEFF\r
+OK\r
+
+AT+LEFILTER name="MyDevice"\r
+OK\r
+
+AT+LEFILTER rssi=50,name="MyDevice"\r
+OK\r
+
+AT+LEFILTER dups=no\r
+OK\r
+
+AT+LEFILTERX\r
+OK\r
+
+AT S scan_interval=?\r
+96\r
+
+AT S scan_interval=120\r
+OK\r
+
+AT S scan_window=?\r
+48\r
+
+AT S scan_window=60\r
+OK\r
+
+AT S iocap=?\r
+justworks\r
+
+AT S iocap=justworks|passkey_entry|passkey_display\r
+OK\r
+
+AT+LECON mac=00112233445566\r
+OK\r
+CONNECTED id=0,mac=00112233445566\r
+
+AT+PAIR id=0\r
+OK\r
+PAIRING_SECURITY_CHANGED id=0,mac=00112233445566,level=2\r
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes\r
+
+AT S iocap=passkey_entry\r
+OK\r
+
+AT+PAIR id=0,level=3\r
+OK\r
+PAIRING_PASSKEY_ENTRY id=0,mac=00112233445566\r
+AT+PAIRRESP id=0,passkey=123456\r
+OK\r
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes\r
+
+AT+BONDLIST\r
+OK\r
+BOND mac=00112233445566,type=1\r
+BONDLIST count=1\r
+
+AT+BONDDEL mac=00112233445566\r
+OK\r
+
+AT+BONDLIST\r
+OK\r
+BONDLIST count=0\r
+
+AT+PAIR id=0\r
+OK\r
+PAIRING_CONFIRM id=0,mac=00112233445566\r
+AT+PAIRRESP id=0,y\r
+OK\r
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes\r
+
+AT+HELP\r
+OK\r
+Supported commands:\r
+  AT\r
+  AT Z\r
+  AT I <n>\r
+  AT+LESCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]\r
+  AT+LESCANX\r
+  AT+LEFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]\r
+  AT+LEFILTERX\r
+  AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
+  AT+LECONX [id=<n>]\r
+  AT+PAIR id=<n>[,level=2|3|4]\r
+  AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>\r
+  AT+BONDDEL mac=<addr>[,type=0|1]\r
+  AT+BONDLIST\r
+  AT+GATTQUERY id=<n>\r
+  AT+GATTREAD id=<n>,svc=<n>,char=<n>[,desc=<n>][,fmt=hex|asc]\r
+  AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|\"<ascii>\"\r
+  AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]\r
+  AT+GATTSUBX id=<n>,svc=<n>,char=<n>\r
+  AT+HELP\r
+
+AT Z\r
+[Module resets]
+```
+
+Note: Commands can be entered with or without spaces after "AT":
+- `ATZ` and `AT Z` are equivalent
+- `AT+HELP` and `AT +HELP` are equivalent
+- `ATI1` and `AT I 1` are equivalent
+
+## Hardware
+
+### Tested Platforms and Boards
+
+#### Ezurio BL54L15 DVK
+
+- **Board**: Ezurio BL54L15 DVK (bl54l15_dvk)
+- **SoC**: Nordic nRF54L15 (Application MCU)
+- **UART**: UART0 (mapped to UART30 in devicetree)
+  - **TX**: P0.00 (pin 17)
+  - **RX**: P0.01 (pin 18)
+  - **RTS**: P0.02 (pin 19)
+  - **CTS**: P0.03 (pin 36)
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART)
+
+## Project Structure
+
+```
+at-cmd/
+├── boards/
+│   └── bl54l15_dvk_nrf54l15_cpuapp.overlay  # Devicetree overlay
+├── src/
+│   ├── main.c          # Main application and command processing
+│   ├── at_uart.c       # UART driver with interrupt handling
+│   ├── at_uart.h       # UART API header
+│   ├── at_ble.c        # BLE scanning implementation
+│   ├── at_ble.h        # BLE API header
+│   ├── at_settings.c   # Settings storage implementation
+│   └── at_settings.h   # Settings API header
+├── CMakeLists.txt      # Build configuration
+├── prj.conf            # Kconfig options
+└── README.md           # This file
+```
+
+## Configuration
+
+Key Kconfig options in `prj.conf`:
+
+- `CONFIG_SERIAL=y` - Serial driver support
+- `CONFIG_UART_INTERRUPT_DRIVEN=y` - Interrupt-driven UART
+- `CONFIG_RING_BUFFER=y` - Ring buffer support
+- `CONFIG_LOG=y` - Logging support
+- `CONFIG_REBOOT=y` - Reboot subsystem support (required for ATZ command)
+- `CONFIG_BOOT_BANNER=n` - Disable Zephyr boot banner message
+- `CONFIG_BT=y` - Bluetooth support
+- `CONFIG_BT_OBSERVER=y` - BLE observer/scanning support
+- `CONFIG_BT_EXT_ADV=y` - Enabled for extended advertising support
+- `CONFIG_BT_SCAN_WITH_IDENTITY=n` - Disable scan with identity (not needed for this app)
+- `CONFIG_BT_CTLR_PHY_CODED=y` - Enable LE Coded PHY support
+- `CONFIG_BT_CTLR_PHY_2M=y` - Enable 2M PHY support
+- `CONFIG_BT_MAX_CONN=2` - Maximum number of simultaneous BLE connections handled via AT commands
+- `CONFIG_SETTINGS=y` - Settings subsystem for non-volatile storage
+- `CONFIG_SETTINGS_NVS=y` - Use NVS (Non-Volatile Storage) backend for settings
+- `CONFIG_NVS=y` - NVS driver support
+
+## Building and Flashing
+
+### Prerequisites
+
+- Zephyr RTOS development environment
+- West tool
+- Python virtual environment (if using venv)
+
+### Build
+
+```bash
+cd /path/to/zephyrproject
+source .venv/bin/activate  # If using venv
+west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/at-cmd
+```
+
+### Flash
+
+```bash
+west flash
+```
+
+## Architecture
+
+### Interrupt-Driven UART Reception
+
+- UART interrupts receive incoming bytes
+- Data is buffered in a ring buffer (512 bytes)
+- Work queue is triggered when data arrives
+
+### Work Queue Processing
+
+- Line processing runs in thread context (not ISR)
+- Complete lines are detected (terminated by `\r`)
+- Empty lines are automatically skipped
+- Commands are processed asynchronously
+
+### Callback-Based API
+
+- Commands trigger registered callbacks immediately
+- Main loop remains free for other tasks
+- Non-blocking operation
+
+## License
+
+SPDX-License-Identifier: Apache-2.0
+

@@ -1,0 +1,81 @@
+/*
+ * Copyright (c) 2025 Erik Lins
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef AT_BLE_H__
+#define AT_BLE_H__
+
+#include <zephyr/kernel.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <zephyr/bluetooth/conn.h>
+
+#define AT_BLE_CONN_INDEX_ANY 0xFF
+
+enum at_ble_output_format {
+	AT_BLE_OUTPUT_FORMAT_COMPACT = 0,
+	AT_BLE_OUTPUT_FORMAT_FULL,
+};
+
+enum at_gatt_write_mode {
+	AT_GATT_WRITE_MODE_AUTO = 0,
+	AT_GATT_WRITE_MODE_REQUEST,
+	AT_GATT_WRITE_MODE_COMMAND,
+};
+
+enum at_gatt_subscribe_type {
+	AT_GATT_SUBSCRIBE_TYPE_NOTIFY = 0,
+	AT_GATT_SUBSCRIBE_TYPE_INDICATE,
+	AT_GATT_SUBSCRIBE_TYPE_BOTH,
+};
+
+enum at_pairing_method {
+	AT_PAIRING_METHOD_NONE = 0,
+	AT_PAIRING_METHOD_JUSTWORKS,
+	AT_PAIRING_METHOD_PASSKEY_ENTRY,
+	AT_PAIRING_METHOD_PASSKEY_DISPLAY,
+	AT_PAIRING_METHOD_PASSKEY_CONFIRM,
+	AT_PAIRING_METHOD_OOB,
+};
+
+int at_ble_init(void);
+int at_ble_scan_start(uint32_t timeout_sec);
+int at_ble_scan_stop(void);
+bool at_ble_is_scanning(void);
+int at_ble_scan_set_phy(uint8_t phy);
+int at_ble_filter_set_rssi(int8_t rssi_threshold);
+int at_ble_filter_set_mac(const uint8_t *mac_addr);
+int at_ble_filter_clear_mac(void);
+int at_ble_filter_set_name(const char *name);
+int at_ble_filter_clear_name(void);
+int at_ble_filter_set_dups(bool show_dups);
+int at_ble_set_output_format(enum at_ble_output_format format);
+int at_ble_filter_clear_all(void);
+int at_ble_connect(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type);
+int at_ble_disconnect(uint8_t slot_id);
+int at_ble_gattquery(uint8_t slot_id);
+int at_ble_gattread(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16_t desc_idx,
+		    bool desc_idx_valid, bool fmt_ascii);
+int at_ble_gattwrite(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16_t desc_idx,
+		     bool desc_idx_valid, const uint8_t *data, uint16_t data_len,
+		     enum at_gatt_write_mode mode);
+int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
+			 enum at_gatt_subscribe_type type, bool fmt_ascii);
+int at_ble_gattunsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx);
+int at_ble_pairing_start(uint8_t slot_id, bt_security_t level);
+int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int passkey,
+			   const uint8_t *oob_local, const uint8_t *oob_remote);
+/* Re-register auth callbacks based on current iocap setting */
+void at_ble_reregister_auth_callbacks(void);
+/* Apply bondable setting from ATS configuration */
+void at_ble_apply_bondable_setting(void);
+uint8_t at_get_supported_phys(void);
+int at_ble_bond_delete(const uint8_t *mac_addr);
+int at_ble_bond_delete_all(void);
+int at_ble_bond_list(void);
+int at_ble_bond_test(const uint8_t *mac_addr);
+
+#endif /* AT_BLE_H__ */
+

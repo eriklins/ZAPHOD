@@ -1,0 +1,191 @@
+/*
+ * Copyright (c) 2025 Erik
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "at_uart.h"
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/sys/ring_buffer.h>
+
+#define AT_UART_NODE DT_ALIAS(uart0)
+
+#if !DT_NODE_HAS_STATUS(AT_UART_NODE, okay)
+#error "AT command UART alias (uart0) is not enabled in the devicetree"
+#endif
+
+#define AT_UART_RX_RING_SIZE 512
+#define AT_UART_LINE_BUFFER_SIZE 128
+
+static const struct device *const at_uart_dev = DEVICE_DT_GET(AT_UART_NODE);
+RING_BUF_DECLARE(at_uart_rx_ring, AT_UART_RX_RING_SIZE);
+K_SEM_DEFINE(at_uart_rx_sem, 0, AT_UART_RX_RING_SIZE);
+
+static at_uart_line_callback_t line_callback;
+static struct k_work at_uart_process_work;
+
+static void at_uart_process_work_handler(struct k_work *work)
+{
+	static char line_buf[AT_UART_LINE_BUFFER_SIZE];
+	static size_t line_idx = 0;
+
+	ARG_UNUSED(work);
+
+	/* Process all available characters in the ring buffer */
+	while (true) {
+		uint8_t ch;
+		uint32_t got = ring_buf_get(&at_uart_rx_ring, &ch, 1);
+
+		if (got == 0U) {
+			/* No more data available */
+			break;
+		}
+
+		if (ch == '\r') {
+			/* Found end of line */
+			if (line_idx > 0U) {
+				/* We have a complete non-empty line */
+				line_buf[line_idx] = '\0';
+				if (line_callback != NULL) {
+					line_callback(line_buf, line_idx);
+				}
+				line_idx = 0;
+			}
+			/* Empty line, skip it */
+			continue;
+		}
+
+		/* Ignore \n characters */
+		if (ch == '\n') {
+			continue;
+		}
+
+		/* Add character to line if we have space */
+		if (line_idx < (AT_UART_LINE_BUFFER_SIZE - 1U)) {
+			line_buf[line_idx++] = (char)ch;
+		} else {
+			/* Buffer overflow, reset and ignore this line */
+			line_idx = 0;
+		}
+	}
+}
+
+static void at_uart_isr(const struct device *dev, void *user_data)
+{
+	ARG_UNUSED(user_data);
+
+	while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
+		if (uart_irq_rx_ready(dev)) {
+			uint8_t buf[16];
+			int rx = uart_fifo_read(dev, buf, sizeof(buf));
+
+			if (rx > 0) {
+				uint32_t written = ring_buf_put(&at_uart_rx_ring, buf, rx);
+
+				if (written > 0) {
+					k_sem_give(&at_uart_rx_sem);
+					/* Submit work to process the received data */
+					k_work_submit(&at_uart_process_work);
+				}
+			}
+		}
+	}
+}
+
+int at_uart_init(void)
+{
+	if (!device_is_ready(at_uart_dev)) {
+		return -ENODEV;
+	}
+
+	ring_buf_reset(&at_uart_rx_ring);
+	line_callback = NULL;
+	k_work_init(&at_uart_process_work, at_uart_process_work_handler);
+	uart_irq_callback_user_data_set(at_uart_dev, at_uart_isr, NULL);
+	uart_irq_rx_enable(at_uart_dev);
+
+	return 0;
+}
+
+int at_uart_register_callback(at_uart_line_callback_t callback)
+{
+	if (callback == NULL) {
+		return -EINVAL;
+	}
+
+	line_callback = callback;
+	return 0;
+}
+
+int at_uart_get_line(char *line, size_t max_len, k_timeout_t timeout)
+{
+	size_t idx = 0;
+
+	if ((line == NULL) || (max_len < 2U)) {
+		return -EINVAL;
+	}
+
+	/* Keep trying until we get a complete non-empty line */
+	while (true) {
+		uint8_t ch;
+		uint32_t got = ring_buf_get(&at_uart_rx_ring, &ch, 1);
+
+		if (got == 0U) {
+			/* No data available, wait for more */
+			if (k_sem_take(&at_uart_rx_sem, timeout) != 0) {
+				/* Timeout - return error if no characters received */
+				if (idx == 0U) {
+					return -EAGAIN;
+				}
+				/* Partial line received, return it */
+				break;
+			}
+			/* Got semaphore, try reading again */
+			continue;
+		}
+
+		if (ch == '\r') {
+			/* Found end of line */
+			if (idx > 0U) {
+				/* We have a complete non-empty line */
+				break;
+			}
+			/* Empty line, skip it and continue */
+			continue;
+		}
+
+		/* Ignore \n characters */
+		if (ch == '\n') {
+			continue;
+		}
+
+		/* Add character to line if we have space */
+		if (idx < (max_len - 1U)) {
+			line[idx++] = (char)ch;
+		}
+	}
+
+	line[idx] = '\0';
+	return (int)idx;
+}
+
+int at_uart_send_line(const char *line)
+{
+	if ((line == NULL) || !device_is_ready(at_uart_dev)) {
+		return -EINVAL;
+	}
+
+	for (const char *p = line; *p != '\0'; ++p) {
+		uart_poll_out(at_uart_dev, (uint8_t)*p);
+	}
+
+	uart_poll_out(at_uart_dev, '\r');
+
+	return 0;
+}
+

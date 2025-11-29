@@ -1,0 +1,2878 @@
+/*
+ * Copyright (c) 2025 Erik Lins
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "at_ble.h"
+#include "at_uart.h"
+#include "at_settings.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <zephyr/settings/settings.h>
+
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/hci.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/bluetooth/addr.h>
+#include <zephyr/bluetooth/att.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/sys/atomic.h>
+
+#define AT_BLE_SCAN_TIMEOUT_MS_PER_SEC 1000
+
+#ifndef AT_BLE_MAX_GATT_SERVICES
+#define AT_BLE_MAX_GATT_SERVICES 32
+#endif
+
+#ifndef AT_BLE_MAX_GATT_CHARACTERISTICS
+#define AT_BLE_MAX_GATT_CHARACTERISTICS 96
+#endif
+
+#ifndef AT_BLE_MAX_GATT_DESCRIPTORS
+#define AT_BLE_MAX_GATT_DESCRIPTORS 96
+#endif
+
+#ifndef AT_BLE_MAX_SUBSCRIPTIONS
+#define AT_BLE_MAX_SUBSCRIPTIONS 8
+#endif
+
+#define AT_BLE_MAX_NOTIFY_LEN 512
+#define AT_BLE_NOTIFY_QUEUE_LEN 4
+
+#define AT_BLE_INVALID_HANDLE 0xFFFF
+
+enum at_ble_uuid_type {
+	AT_BLE_UUID_TYPE_NONE = 0,
+	AT_BLE_UUID_TYPE_16 = 16,
+	AT_BLE_UUID_TYPE_128 = 128,
+};
+
+struct at_ble_uuid {
+	enum at_ble_uuid_type type;
+	union {
+		uint16_t u16;
+		uint8_t u128[16];
+	};
+};
+
+struct at_ble_gatt_service {
+	uint16_t start_handle;
+	uint16_t end_handle;
+	struct at_ble_uuid uuid;
+};
+
+struct at_ble_gatt_char {
+	uint16_t decl_handle;
+	uint16_t value_handle;
+	uint8_t properties;
+	uint16_t service_index;
+	struct at_ble_uuid uuid;
+};
+
+struct at_ble_gatt_desc {
+	uint16_t handle;
+	uint16_t service_index;
+	uint16_t char_index;
+	struct at_ble_uuid uuid;
+};
+
+struct at_gatt_subscription {
+	bool in_use;
+	uint16_t svc_idx;
+	uint16_t char_idx;
+	enum at_gatt_subscribe_type type;
+	bool fmt_ascii;
+	uint16_t value_handle;
+	uint16_t ccc_handle;
+	struct bt_gatt_subscribe_params params;
+};
+
+enum at_ble_gatt_stage {
+	AT_BLE_GATT_STAGE_IDLE = 0,
+	AT_BLE_GATT_STAGE_SERVICES,
+	AT_BLE_GATT_STAGE_CHARACTERISTICS,
+	AT_BLE_GATT_STAGE_DESCRIPTORS,
+};
+
+static bool scanning_active = false;
+static struct k_work_delayable scan_timeout_work;
+static struct bt_le_scan_param scan_param = {
+	.type = BT_LE_SCAN_TYPE_ACTIVE,
+	.options = 0, /* No duplicate filtering - show all advertisements */
+	.interval = BT_GAP_SCAN_FAST_INTERVAL,
+	.window = BT_GAP_SCAN_FAST_WINDOW,
+};
+
+/* Scan PHY setting */
+static uint8_t scan_phy = BT_GAP_LE_PHY_1M; /* Default: 1M PHY */
+
+/* Scan filters */
+static int8_t rssi_filter_threshold = INT8_MIN; /* No filter by default */
+static bool mac_filter_enabled = false;
+static bt_addr_t mac_filter_addr; /* MAC address to filter (if enabled) */
+static bool name_filter_enabled = false;
+static char name_filter[32]; /* Device name to filter (if enabled) */
+static bool show_duplicates = true; /* Default: show duplicates (yes) */
+static enum at_ble_output_format current_format = AT_BLE_OUTPUT_FORMAT_COMPACT;
+
+/* Work queue item for processing scan results */
+#define AT_BLE_MAX_ADV_DATA_LEN 255
+
+struct scan_result_data {
+	bt_addr_le_t addr;
+	int8_t rssi;
+	int8_t tx_power;
+	uint8_t adv_type;
+	uint8_t adv_props;
+	uint8_t primary_phy;
+	uint8_t secondary_phy;
+	uint8_t sid;
+	uint16_t interval;
+	uint8_t data[AT_BLE_MAX_ADV_DATA_LEN];
+	uint8_t data_len;
+};
+
+static struct k_work scan_result_work;
+static struct scan_result_data scan_result;
+
+/* GATT read result work queue item */
+struct gatt_read_result_data {
+	uint8_t slot_id;
+	uint8_t err;
+	bool is_complete;
+	uint8_t data[512];
+	uint16_t data_len;
+	bool fmt_ascii; /* true for ASCII format, false for hex format */
+};
+
+static struct k_work gatt_read_result_work;
+static struct gatt_read_result_data gatt_read_result;
+
+/* GATT write result work queue item */
+struct gatt_write_result_data {
+	uint8_t slot_id;
+	uint8_t err;
+};
+
+static struct k_work gatt_write_result_work;
+static struct gatt_write_result_data gatt_write_result;
+
+struct gatt_notify_msg {
+	uint8_t slot_id;
+	uint16_t svc_idx;
+	uint16_t char_idx;
+	enum at_gatt_subscribe_type type;
+	bool fmt_ascii;
+	bool removed;
+	uint16_t data_len;
+	uint8_t data[AT_BLE_MAX_NOTIFY_LEN];
+};
+
+K_MSGQ_DEFINE(gatt_notify_msgq, sizeof(struct gatt_notify_msg), AT_BLE_NOTIFY_QUEUE_LEN, 4);
+static struct k_work gatt_notify_work;
+
+/* Bond list data structure for work queue */
+struct bond_list_data {
+	uint8_t count;
+	char bonds[16][32]; /* Up to 16 bonds, each with "mac=<addr>,type=<n>" format */
+};
+
+static struct k_work bond_list_work;
+static struct bond_list_data bond_list_result;
+
+/* Extract device name from advertisement data */
+static const char *extract_device_name(const struct bt_data *ad, size_t ad_len)
+{
+	for (size_t i = 0; i < ad_len; i++) {
+		if (ad[i].type == BT_DATA_NAME_COMPLETE || ad[i].type == BT_DATA_NAME_SHORTENED) {
+			/* Ensure null termination */
+			static char name_buf[32];
+			size_t name_len = ad[i].data_len < (sizeof(name_buf) - 1) ?
+					  ad[i].data_len : (sizeof(name_buf) - 1);
+			memcpy(name_buf, ad[i].data, name_len);
+			name_buf[name_len] = '\0';
+			return name_buf;
+		}
+	}
+	return NULL;
+}
+
+/* Format MAC address from bt_addr_le_t */
+static void format_mac_address(char *buf, size_t buf_len, const bt_addr_le_t *addr,
+			       uint8_t *type_val)
+{
+	const uint8_t *b = addr->a.val;
+
+	snprintf(buf, buf_len, "%02X%02X%02X%02X%02X%02X", b[5], b[4], b[3], b[2], b[1],
+		 b[0]);
+
+	if (type_val != NULL) {
+		*type_val = addr->type;
+	}
+}
+
+/* Format complete advertisement data */
+static void format_complete_ad_data(char *buf, size_t buf_len, const struct bt_data *ad,
+				    size_t ad_len)
+{
+	size_t pos = 0;
+
+	for (size_t i = 0; i < ad_len && pos < (buf_len - 1); i++) {
+		if (pos > 0 && pos < (buf_len - 1)) {
+			buf[pos++] = ' ';
+		}
+		pos += snprintf(buf + pos, buf_len - pos, "[%02X:", ad[i].type);
+		for (size_t j = 0; j < ad[i].data_len && pos < (buf_len - 4); j++) {
+			pos += snprintf(buf + pos, buf_len - pos, "%02X", ad[i].data[j]);
+		}
+		if (pos < (buf_len - 1)) {
+			buf[pos++] = ']';
+		}
+	}
+	buf[pos] = '\0';
+}
+
+/* Callback for scan timeout */
+static void scan_timeout_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	if (scanning_active) {
+		/* at_ble_scan_stop() will send SCAN_STOPPED message */
+		at_ble_scan_stop();
+	}
+}
+
+/* Manually parse advertisement data (LTV format) */
+static void parse_adv_data(const uint8_t *data, size_t data_len, struct bt_data *ad, size_t *ad_len)
+{
+	size_t pos = 0;
+	size_t count = 0;
+
+	*ad_len = 0;
+
+	while (pos < data_len && count < 10) {
+		uint8_t len = data[pos];
+
+		if (len == 0 || (pos + len) >= data_len) {
+			break;
+		}
+
+		if (len < 1) {
+			break;
+		}
+
+		ad[count].type = data[pos + 1];
+		ad[count].data_len = len - 1;
+		ad[count].data = (len > 1) ? (uint8_t *)&data[pos + 2] : NULL;
+
+		pos += len + 1;
+		count++;
+	}
+
+	*ad_len = count;
+}
+
+static const char *phy_to_str(uint8_t phy)
+{
+	switch (phy) {
+	case BT_GAP_LE_PHY_1M:
+		return "1MPHY";
+	case BT_GAP_LE_PHY_2M:
+		return "2MPHY";
+	case BT_GAP_LE_PHY_CODED:
+		return "CODED";
+	default:
+		return "Unknown";
+	}
+}
+
+/* Format GATT characteristic properties as human-readable string */
+static void format_gatt_props(uint8_t props, char *buf, size_t buf_len)
+{
+	size_t pos = 0;
+	bool first = true;
+
+	buf[0] = '\0';
+
+	if (props & BT_GATT_CHRC_BROADCAST) {
+		pos += snprintf(buf + pos, buf_len - pos, "%sbc", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_READ) {
+		pos += snprintf(buf + pos, buf_len - pos, "%srd", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_WRITE_WITHOUT_RESP) {
+		pos += snprintf(buf + pos, buf_len - pos, "%swrc", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_WRITE) {
+		pos += snprintf(buf + pos, buf_len - pos, "%swrr", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_NOTIFY) {
+		pos += snprintf(buf + pos, buf_len - pos, "%snot", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_INDICATE) {
+		pos += snprintf(buf + pos, buf_len - pos, "%sind", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_AUTH) {
+		pos += snprintf(buf + pos, buf_len - pos, "%sauth", first ? "" : "|");
+		first = false;
+	}
+	if (props & BT_GATT_CHRC_EXT_PROP) {
+		pos += snprintf(buf + pos, buf_len - pos, "%sext", first ? "" : "|");
+		first = false;
+	}
+}
+
+/* Process scan result in work queue context (more stack available) */
+static void process_scan_result_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Use static buffers to reduce stack usage */
+	static char mac_str[18];
+	static char ad_data_str[256];
+	static char output[512];
+	static struct bt_data ad[10];
+	const char *device_name = NULL;
+	size_t ad_len = 0;
+	bool is_scan_response = (scan_result.adv_type == BT_GAP_ADV_TYPE_SCAN_RSP);
+
+	/* Manually parse advertisement data */
+	parse_adv_data(scan_result.data, scan_result.data_len, ad, &ad_len);
+
+	/* Extract device name */
+	device_name = extract_device_name(ad, ad_len);
+
+	/* Apply name filter if set */
+	if (name_filter_enabled) {
+		if (device_name == NULL || strcmp(device_name, name_filter) != 0) {
+			return; /* Filter out this advertisement */
+		}
+	}
+
+	/* Format MAC address + type */
+	uint8_t mac_type = BT_ADDR_LE_PUBLIC;
+
+	format_mac_address(mac_str, sizeof(mac_str), &scan_result.addr, &mac_type);
+
+	/* Format advertisement data */
+	format_complete_ad_data(ad_data_str, sizeof(ad_data_str), ad, ad_len);
+
+		/* Output advertisement information */
+	int pos = 0;
+
+	if (is_scan_response) {
+		pos += snprintf(output + pos, sizeof(output) - pos, "SCN: MAC=%s TYPE=%u RSSI=%d",
+				mac_str, mac_type, scan_result.rssi);
+	} else {
+		pos += snprintf(output + pos, sizeof(output) - pos, "ADV: MAC=%s TYPE=%u RSSI=%d",
+				mac_str, mac_type, scan_result.rssi);
+	}
+
+	if (scan_result.tx_power != BT_GAP_TX_POWER_INVALID) {
+		pos += snprintf(output + pos, sizeof(output) - pos, " TX=%d",
+				scan_result.tx_power);
+	}
+
+	pos += snprintf(output + pos, sizeof(output) - pos,
+	      " LEN=%u", scan_result.data_len);
+
+	if (device_name != NULL) {
+		pos += snprintf(output + pos, sizeof(output) - pos, " NAME=\"%s\"", device_name);
+	}
+
+	if (ad_len > 0) {
+		pos += snprintf(output + pos, sizeof(output) - pos, " DATA=%s", ad_data_str);
+	}
+
+	if (current_format == AT_BLE_OUTPUT_FORMAT_FULL) {
+		uint8_t data_status = BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS(scan_result.adv_props);
+		const char *primary_phy_str = phy_to_str(scan_result.primary_phy);
+		const char *secondary_phy_str = (scan_result.adv_props & BT_GAP_ADV_PROP_EXT_ADV) ?
+			phy_to_str(scan_result.secondary_phy) : "-";
+
+		pos += snprintf(output + pos, sizeof(output) - pos,
+		      " PHY=%s/%s DS=%u C:%u S:%u D:%u SR:%u E:%u INT=%u SID=%u",
+		      primary_phy_str, secondary_phy_str,
+		      data_status,
+		      (scan_result.adv_props & BT_GAP_ADV_PROP_CONNECTABLE) != 0,
+		      (scan_result.adv_props & BT_GAP_ADV_PROP_SCANNABLE) != 0,
+		      (scan_result.adv_props & BT_GAP_ADV_PROP_DIRECTED) != 0,
+		      (scan_result.adv_props & BT_GAP_ADV_PROP_SCAN_RESPONSE) != 0,
+		      (scan_result.adv_props & BT_GAP_ADV_PROP_EXT_ADV) != 0,
+		      scan_result.interval, scan_result.sid);
+	}
+
+	at_uart_send_line(output);
+}
+
+/* BLE scan callback - defer processing to work queue (rich metadata) */
+static void scan_recv_cb(const struct bt_le_scan_recv_info *info,
+			 struct net_buf_simple *buf)
+{
+	/* Apply RSSI filter if set */
+	if (info->rssi < rssi_filter_threshold) {
+		return;
+	}
+
+	/* Apply MAC address filter if set */
+	if (mac_filter_enabled) {
+		if (memcmp(info->addr->a.val, mac_filter_addr.val, 6) != 0) {
+			return;
+		}
+	}
+
+	/* Copy metadata */
+	scan_result.addr = *info->addr;
+	scan_result.rssi = info->rssi;
+	scan_result.tx_power = info->tx_power;
+	scan_result.adv_type = info->adv_type;
+	scan_result.adv_props = info->adv_props;
+	scan_result.primary_phy = info->primary_phy;
+	scan_result.secondary_phy = info->secondary_phy;
+	scan_result.sid = info->sid;
+	scan_result.interval = info->interval;
+
+	/* Copy advertisement data */
+	scan_result.data_len = buf->len < sizeof(scan_result.data) ? buf->len :
+								     sizeof(scan_result.data);
+	memcpy(scan_result.data, buf->data, scan_result.data_len);
+
+	/* Submit work to process in work queue context (more stack) */
+	k_work_submit(&scan_result_work);
+}
+
+static struct bt_le_scan_cb at_scan_callbacks = {
+	.recv = scan_recv_cb,
+};
+
+/* Forward declarations */
+static void process_gatt_read_result_work(struct k_work *work);
+static void process_gatt_write_result_work(struct k_work *work);
+static void process_gatt_notify_work(struct k_work *work);
+static void process_bond_list_work(struct k_work *work);
+static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err);
+static void auth_cancel(struct bt_conn *conn);
+static void pairing_confirm(struct bt_conn *conn);
+static void passkey_display(struct bt_conn *conn, unsigned int passkey);
+static void passkey_entry(struct bt_conn *conn);
+static void passkey_confirm(struct bt_conn *conn, unsigned int passkey);
+static void oob_data_request(struct bt_conn *conn, struct bt_conn_oob_info *info);
+static void pairing_complete(struct bt_conn *conn, bool bonded);
+static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason);
+
+/* Authentication callbacks structure - built dynamically based on iocap setting */
+static struct bt_conn_auth_cb auth_cb;
+
+/* Pairing information callbacks structure */
+static struct bt_conn_auth_info_cb auth_info_callbacks = {
+	.pairing_complete = pairing_complete,
+	.pairing_failed = pairing_failed,
+};
+
+/* Helper function to check if iocap setting contains a specific method */
+static bool iocap_has_method(const char *iocap_str, const char *method)
+{
+	if (iocap_str == NULL || method == NULL) {
+		return false;
+	}
+
+	/* Check if method is in the pipe-separated list */
+	const char *pos = iocap_str;
+	size_t method_len = strlen(method);
+
+	while (*pos != '\0') {
+		/* Skip leading spaces */
+		while (*pos == ' ' || *pos == '\t') {
+			pos++;
+		}
+		if (*pos == '\0') {
+			break;
+		}
+
+		/* Check if this token matches the method */
+		if (strncmp(pos, method, method_len) == 0) {
+			/* Check if it's a complete match (followed by pipe, space, or end) */
+			char next = pos[method_len];
+			if (next == '\0' || next == '|' || next == ' ' || next == '\t') {
+				return true;
+			}
+		}
+
+		/* Skip to next token */
+		while (*pos != '\0' && *pos != '|' && *pos != ' ' && *pos != '\t') {
+			pos++;
+		}
+		if (*pos == '|') {
+			pos++;
+		}
+	}
+
+	return false;
+}
+
+/* Build auth_cb structure based on iocap setting */
+static void build_auth_cb_from_iocap(struct bt_conn_auth_cb *cb, const char *iocap_str)
+{
+	/* Initialize all callbacks to NULL */
+	memset(cb, 0, sizeof(*cb));
+
+	/* Always set cancel (required if any other callback is set) */
+	cb->cancel = auth_cancel;
+
+	/* If no iocap setting or empty, default to justworks */
+	if (iocap_str == NULL || strlen(iocap_str) == 0) {
+		cb->pairing_confirm = pairing_confirm;
+		return;
+	}
+
+	/* Check which methods are enabled and set corresponding callbacks */
+	if (iocap_has_method(iocap_str, "justworks")) {
+		cb->pairing_confirm = pairing_confirm;
+	}
+
+	if (iocap_has_method(iocap_str, "passkey_entry")) {
+		cb->passkey_entry = passkey_entry;
+	}
+
+	if (iocap_has_method(iocap_str, "passkey_display")) {
+		cb->passkey_display = passkey_display;
+	}
+
+	if (iocap_has_method(iocap_str, "passkey_compare")) {
+		cb->passkey_confirm = passkey_confirm;
+	}
+
+	if (iocap_has_method(iocap_str, "out-of-band")) {
+		cb->oob_data_request = oob_data_request;
+	}
+
+	/* If no callbacks were set, default to justworks */
+	if (cb->pairing_confirm == NULL && cb->passkey_entry == NULL &&
+	    cb->passkey_display == NULL && cb->passkey_confirm == NULL &&
+	    cb->oob_data_request == NULL) {
+		cb->pairing_confirm = pairing_confirm;
+	}
+}
+
+/* Register auth callbacks based on current iocap setting */
+static void register_auth_callbacks(void)
+{
+	char iocap_str[128];
+	int ret = at_settings_get_string("iocap", iocap_str, sizeof(iocap_str));
+
+	/* Build auth_cb based on iocap setting */
+	build_auth_cb_from_iocap(&auth_cb, (ret >= 0) ? iocap_str : NULL);
+
+	/* Register the callbacks */
+	bt_conn_auth_cb_register(&auth_cb);
+}
+
+/* Re-register auth callbacks (public API for when iocap setting changes) */
+void at_ble_reregister_auth_callbacks(void)
+{
+	/* Unregister current callbacks by passing NULL */
+	bt_conn_auth_cb_register(NULL);
+	/* Re-register with new callbacks based on updated iocap setting */
+	register_auth_callbacks();
+}
+
+/* Apply bondable setting from ATS configuration */
+void at_ble_apply_bondable_setting(void)
+{
+	char bondable_str[8];
+	int ret = at_settings_get_string("bondable", bondable_str, sizeof(bondable_str));
+	bool bondable = true; /* Default: enabled */
+
+	if (ret >= 0) {
+		/* Parse bondable value (case-insensitive) */
+		if (strcasecmp(bondable_str, "n") == 0) {
+			bondable = false;
+		} else if (strcasecmp(bondable_str, "y") == 0) {
+			bondable = true;
+		}
+		/* Default is true if value is invalid or not found */
+	}
+
+	bt_set_bondable(bondable);
+}
+
+/* Check if a security level is compatible with current iocap setting */
+static bool is_security_level_compatible(bt_security_t level)
+{
+	char iocap_str[128];
+	int ret = at_settings_get_string("iocap", iocap_str, sizeof(iocap_str));
+	const char *iocap = (ret >= 0) ? iocap_str : NULL;
+
+	/* If no iocap setting, default to justworks (compatible with L2) */
+	if (iocap == NULL || strlen(iocap) == 0) {
+		/* Default: justworks - compatible with L2 */
+		return (level == BT_SECURITY_L2);
+	}
+
+	switch (level) {
+	case BT_SECURITY_L2:
+		/* L2 (encryption, no MITM) - compatible with justworks */
+		return iocap_has_method(iocap, "justworks");
+
+	case BT_SECURITY_L3:
+	case BT_SECURITY_L4:
+		/* L3/L4 (encryption + authentication/MITM) - requires authentication methods */
+		return (iocap_has_method(iocap, "passkey_entry") ||
+			iocap_has_method(iocap, "passkey_display") ||
+			iocap_has_method(iocap, "passkey_compare") ||
+			iocap_has_method(iocap, "out-of-band"));
+
+	default:
+		/* Unknown level */
+		return false;
+	}
+}
+
+int at_ble_init(void)
+{
+	int err;
+
+	err = bt_enable(NULL);
+	if (err) {
+		return err;
+	}
+
+	/* Load Bluetooth settings (bonds, keys, etc.) from persistent storage */
+	err = settings_load_subtree("bt");
+	if (err) {
+		/* Non-fatal: settings may not exist yet, or may have failed to load */
+		/* Continue initialization even if settings load fails */
+	}
+
+	/* Apply bondable setting */
+	at_ble_apply_bondable_setting();
+
+	k_work_init_delayable(&scan_timeout_work, scan_timeout_handler);
+	k_work_init(&scan_result_work, process_scan_result_work);
+	k_work_init(&gatt_read_result_work, process_gatt_read_result_work);
+	k_work_init(&gatt_write_result_work, process_gatt_write_result_work);
+	k_work_init(&gatt_notify_work, process_gatt_notify_work);
+	k_work_init(&bond_list_work, process_bond_list_work);
+	bt_le_scan_cb_register(&at_scan_callbacks);
+	/* Register auth callbacks based on current iocap setting */
+	register_auth_callbacks();
+	bt_conn_auth_info_cb_register(&auth_info_callbacks);
+	scanning_active = false;
+
+	return 0;
+}
+
+int at_ble_scan_start(uint32_t timeout_sec)
+{
+	int err;
+	uint32_t interval, window;
+
+	if (scanning_active) {
+		return -EALREADY;
+	}
+
+	/* Load scan interval and window from settings */
+	err = at_settings_get("scan_interval", &interval);
+	if (err == 0) {
+		scan_param.interval = (uint16_t)interval;
+	} else {
+		/* Use default if not set */
+		scan_param.interval = BT_GAP_SCAN_FAST_INTERVAL;
+	}
+
+	err = at_settings_get("scan_window", &window);
+	if (err == 0) {
+		scan_param.window = (uint16_t)window;
+	} else {
+		/* Use default if not set */
+		scan_param.window = BT_GAP_SCAN_FAST_WINDOW;
+	}
+
+	/* Update scan parameters based on duplicate filter setting */
+	if (show_duplicates) {
+		scan_param.options = 0; /* No duplicate filtering - show all */
+	} else {
+		scan_param.options = BT_LE_SCAN_OPT_FILTER_DUPLICATE; /* Filter duplicates */
+	}
+
+	/* Set PHY options */
+	if (scan_phy == BT_GAP_LE_PHY_CODED) {
+		/* Only coded PHY: enable coded and disable 1M */
+		scan_param.options |= BT_LE_SCAN_OPT_CODED;
+		scan_param.options |= BT_LE_SCAN_OPT_NO_1M;
+	} else if (scan_phy == (BT_GAP_LE_PHY_1M | BT_GAP_LE_PHY_CODED)) {
+		/* Both PHYs - enable coded but don't disable 1M */
+		scan_param.options |= BT_LE_SCAN_OPT_CODED;
+	} else {
+		/* Only 1M PHY - don't set coded option, and ensure NO_1M is not set */
+		/* scan_param.options already doesn't have BT_LE_SCAN_OPT_CODED */
+	}
+
+	err = bt_le_scan_start(&scan_param, NULL);
+	if (err) {
+		return err;
+	}
+
+	scanning_active = true;
+
+	/* Schedule timeout if specified */
+	if (timeout_sec > 0) {
+		k_work_schedule(&scan_timeout_work, K_SECONDS(timeout_sec));
+	} else {
+		/* Cancel any pending timeout for indefinite scan */
+		k_work_cancel_delayable(&scan_timeout_work);
+	}
+
+	return 0;
+}
+
+int at_ble_scan_stop(void)
+{
+	int err;
+
+	if (!scanning_active) {
+		return -EALREADY;
+	}
+
+	err = bt_le_scan_stop();
+	if (err) {
+		return err;
+	}
+
+	scanning_active = false;
+	k_work_cancel_delayable(&scan_timeout_work);
+
+	return 0;
+}
+
+bool at_ble_is_scanning(void)
+{
+	return scanning_active;
+}
+
+int at_ble_filter_set_rssi(int8_t rssi_threshold)
+{
+	rssi_filter_threshold = rssi_threshold;
+	return 0;
+}
+
+int at_ble_filter_set_mac(const uint8_t *mac_addr)
+{
+	if (mac_addr == NULL) {
+		return -EINVAL;
+	}
+	memcpy(mac_filter_addr.val, mac_addr, 6);
+	mac_filter_enabled = true;
+	return 0;
+}
+
+int at_ble_filter_clear_mac(void)
+{
+	mac_filter_enabled = false;
+	return 0;
+}
+
+int at_ble_filter_set_name(const char *name)
+{
+	if (name == NULL) {
+		return -EINVAL;
+	}
+	size_t name_len = strlen(name);
+	if (name_len >= sizeof(name_filter)) {
+		return -EINVAL;
+	}
+	strncpy(name_filter, name, sizeof(name_filter) - 1);
+	name_filter[sizeof(name_filter) - 1] = '\0';
+	name_filter_enabled = true;
+	return 0;
+}
+
+int at_ble_filter_clear_name(void)
+{
+	name_filter_enabled = false;
+	return 0;
+}
+
+int at_ble_filter_set_dups(bool show_dups)
+{
+	show_duplicates = show_dups;
+	return 0;
+}
+
+int at_ble_set_output_format(enum at_ble_output_format format)
+{
+	switch (format) {
+	case AT_BLE_OUTPUT_FORMAT_COMPACT:
+	case AT_BLE_OUTPUT_FORMAT_FULL:
+		current_format = format;
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+int at_ble_scan_set_phy(uint8_t phy)
+{
+	scan_phy = phy;
+	return 0;
+}
+
+int at_ble_filter_clear_all(void)
+{
+	rssi_filter_threshold = INT8_MIN; /* No filter */
+	mac_filter_enabled = false;
+	name_filter_enabled = false;
+	show_duplicates = true; /* Reset to default: show duplicates */
+	return 0;
+}
+
+#define AT_BLE_INVALID_HANDLE 0xFFFF
+
+struct conn_slot {
+	struct bt_conn *conn;
+	uint8_t mac[6];
+	uint8_t addr_type;
+	uint8_t phy;
+	uint16_t handle;
+	bool pending;
+	bool in_use;
+	uint8_t id;
+	/* GATT cache */
+	struct at_ble_gatt_service services[AT_BLE_MAX_GATT_SERVICES];
+	struct at_ble_gatt_char characteristics[AT_BLE_MAX_GATT_CHARACTERISTICS];
+	struct at_ble_gatt_desc descriptors[AT_BLE_MAX_GATT_DESCRIPTORS];
+	uint16_t service_count;
+	uint16_t char_count;
+	uint16_t desc_count;
+	bool gatt_discovery_in_progress;
+	bool gatt_discovery_done;
+	enum at_ble_gatt_stage gatt_stage;
+	struct bt_gatt_discover_params discover_params;
+	uint16_t current_service_index;
+	uint16_t current_char_index;
+	uint16_t current_desc_service_index;
+	uint16_t current_desc_char_index;
+	uint16_t pending_desc_char_index;
+	/* GATT read state */
+	struct bt_gatt_read_params read_params;
+	uint8_t read_buffer[512]; /* Buffer for read data */
+	uint16_t read_length;
+	bool read_in_progress;
+	bool read_fmt_ascii; /* true for ASCII format, false for hex format */
+	uint8_t read_err; /* Error code from read callback */
+	bool read_complete; /* Flag to signal read completion in work queue */
+	/* GATT write state */
+	struct bt_gatt_write_params write_params;
+	uint8_t write_buffer[512]; /* Buffer for write data */
+	uint16_t write_length;
+	bool write_in_progress;
+	/* GATT subscription state */
+	struct at_gatt_subscription subscriptions[AT_BLE_MAX_SUBSCRIPTIONS];
+	/* Pairing state */
+	enum at_pairing_method pending_pairing_method;
+	unsigned int pending_pairing_passkey;
+	uint8_t pending_pairing_oob_local[16];
+	uint8_t pending_pairing_oob_remote[16];
+	bool pending_pairing_oob_local_set;
+	bool pending_pairing_oob_remote_set;
+};
+
+static struct conn_slot conn_slots[CONFIG_BT_MAX_CONN];
+
+static void format_mac_string(const uint8_t *mac_addr, char *buf, size_t buf_len)
+{
+	snprintf(buf, buf_len, "%02X%02X%02X%02X%02X%02X", mac_addr[5], mac_addr[4],
+		 mac_addr[3], mac_addr[2], mac_addr[1], mac_addr[0]);
+}
+
+static void at_ble_uuid_copy(struct at_ble_uuid *dst, const struct bt_uuid *src)
+{
+	if (src == NULL) {
+		dst->type = AT_BLE_UUID_TYPE_NONE;
+		dst->u16 = 0;
+		return;
+	}
+
+	switch (src->type) {
+	case BT_UUID_TYPE_16:
+		dst->type = AT_BLE_UUID_TYPE_16;
+		dst->u16 = BT_UUID_16(src)->val;
+		break;
+	case BT_UUID_TYPE_128:
+		dst->type = AT_BLE_UUID_TYPE_128;
+		memcpy(dst->u128, BT_UUID_128(src)->val, sizeof(dst->u128));
+		break;
+	default:
+		dst->type = AT_BLE_UUID_TYPE_NONE;
+		dst->u16 = 0;
+		break;
+	}
+}
+
+static bool at_ble_uuid_is_16(const struct at_ble_uuid *uuid, uint16_t value)
+{
+	return (uuid != NULL && uuid->type == AT_BLE_UUID_TYPE_16 && uuid->u16 == value);
+}
+
+static void at_ble_uuid_to_string(const struct at_ble_uuid *uuid, char *buf, size_t buf_len)
+{
+	if (uuid->type == AT_BLE_UUID_TYPE_16) {
+		snprintf(buf, buf_len, "0x%04X", uuid->u16);
+	} else if (uuid->type == AT_BLE_UUID_TYPE_128) {
+		snprintf(buf, buf_len,
+			 "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+			 uuid->u128[15], uuid->u128[14], uuid->u128[13], uuid->u128[12],
+			 uuid->u128[11], uuid->u128[10], uuid->u128[9], uuid->u128[8],
+			 uuid->u128[7], uuid->u128[6], uuid->u128[5], uuid->u128[4],
+			 uuid->u128[3], uuid->u128[2], uuid->u128[1], uuid->u128[0]);
+	} else {
+		snprintf(buf, buf_len, "unknown");
+	}
+}
+
+static void gatt_cache_clear(struct conn_slot *slot)
+{
+	slot->service_count = 0;
+	slot->char_count = 0;
+	slot->desc_count = 0;
+	slot->gatt_discovery_in_progress = false;
+	slot->gatt_discovery_done = false;
+	slot->gatt_stage = AT_BLE_GATT_STAGE_IDLE;
+	slot->current_service_index = 0;
+	slot->current_char_index = 0;
+	slot->current_desc_service_index = 0;
+	slot->current_desc_char_index = 0;
+	slot->pending_desc_char_index = 0;
+	memset(&slot->discover_params, 0, sizeof(slot->discover_params));
+	slot->read_in_progress = false;
+	slot->read_length = 0;
+	slot->read_fmt_ascii = false;
+	memset(&slot->read_params, 0, sizeof(slot->read_params));
+	slot->write_in_progress = false;
+	slot->write_length = 0;
+	memset(&slot->write_params, 0, sizeof(slot->write_params));
+}
+
+/* Find GATT characteristic from hierarchical indices */
+/* Returns pointer to characteristic or NULL if not found */
+static struct at_ble_gatt_char *gatt_find_char(struct conn_slot *slot, uint16_t svc_idx,
+					       uint16_t char_idx, uint16_t *global_index)
+{
+	uint16_t char_local_idx = 0;
+
+	/* Find the characteristic */
+	for (uint16_t i = 0; i < slot->char_count; i++) {
+		struct at_ble_gatt_char *ch = &slot->characteristics[i];
+
+		if (ch->service_index != svc_idx) {
+			continue;
+		}
+
+		if (char_local_idx == char_idx) {
+			/* Found the characteristic */
+			if (global_index != NULL) {
+				*global_index = i;
+			}
+			return ch;
+		}
+		char_local_idx++;
+	}
+
+	/* Characteristic not found */
+	return NULL;
+}
+
+/* Find GATT handle from hierarchical indices */
+/* Returns handle or AT_BLE_INVALID_HANDLE if not found */
+/* desc_idx_valid indicates if desc_idx should be used (true) or read characteristic value (false) */
+static uint16_t gatt_find_handle(struct conn_slot *slot, uint16_t svc_idx, uint16_t char_idx,
+				  uint16_t desc_idx, bool desc_idx_valid)
+{
+	uint16_t char_local_idx = 0;
+
+	/* Find the characteristic */
+	for (uint16_t i = 0; i < slot->char_count; i++) {
+		struct at_ble_gatt_char *ch = &slot->characteristics[i];
+
+		if (ch->service_index != svc_idx) {
+			continue;
+		}
+
+		if (char_local_idx == char_idx) {
+			/* Found the characteristic */
+			if (!desc_idx_valid) {
+				/* Return characteristic value handle */
+				return ch->value_handle;
+			}
+
+			/* Find the descriptor */
+			uint16_t desc_local_idx = 0;
+			for (uint16_t j = 0; j < slot->desc_count; j++) {
+				struct at_ble_gatt_desc *desc = &slot->descriptors[j];
+
+				if (desc->char_index != i || desc->service_index != svc_idx) {
+					continue;
+				}
+
+				if (desc_local_idx == desc_idx) {
+					/* Found the descriptor */
+					return desc->handle;
+				}
+				desc_local_idx++;
+			}
+			/* Descriptor not found */
+			return AT_BLE_INVALID_HANDLE;
+		}
+		char_local_idx++;
+	}
+
+	/* Characteristic not found */
+	return AT_BLE_INVALID_HANDLE;
+}
+
+static uint16_t gatt_find_ccc_handle(struct conn_slot *slot, uint16_t char_global_idx)
+{
+	for (uint16_t j = 0; j < slot->desc_count; j++) {
+		struct at_ble_gatt_desc *desc = &slot->descriptors[j];
+
+		if (desc->char_index != char_global_idx) {
+			continue;
+		}
+
+		if (at_ble_uuid_is_16(&desc->uuid, BT_UUID_GATT_CCC_VAL)) {
+			return desc->handle;
+		}
+	}
+
+	return AT_BLE_INVALID_HANDLE;
+}
+
+static void conn_slot_clear_subscriptions(struct conn_slot *slot)
+{
+	for (uint16_t i = 0; i < AT_BLE_MAX_SUBSCRIPTIONS; i++) {
+		struct at_gatt_subscription *sub = &slot->subscriptions[i];
+
+		if (!sub->in_use) {
+			continue;
+		}
+
+		if (slot->conn != NULL) {
+			bt_gatt_unsubscribe(slot->conn, &sub->params);
+		}
+
+		memset(sub, 0, sizeof(*sub));
+	}
+}
+
+static struct at_gatt_subscription *subscription_alloc(struct conn_slot *slot)
+{
+	for (uint16_t i = 0; i < AT_BLE_MAX_SUBSCRIPTIONS; i++) {
+		if (!slot->subscriptions[i].in_use) {
+			memset(&slot->subscriptions[i], 0, sizeof(slot->subscriptions[i]));
+			return &slot->subscriptions[i];
+		}
+	}
+
+	return NULL;
+}
+
+static struct at_gatt_subscription *subscription_find_by_handle(struct conn_slot *slot,
+							       uint16_t value_handle)
+{
+	for (uint16_t i = 0; i < AT_BLE_MAX_SUBSCRIPTIONS; i++) {
+		if (slot->subscriptions[i].in_use &&
+		    slot->subscriptions[i].value_handle == value_handle) {
+			return &slot->subscriptions[i];
+		}
+	}
+
+	return NULL;
+}
+
+static struct at_gatt_subscription *
+subscription_find_by_indices(struct conn_slot *slot, uint16_t svc_idx, uint16_t char_idx)
+{
+	for (uint16_t i = 0; i < AT_BLE_MAX_SUBSCRIPTIONS; i++) {
+		if (slot->subscriptions[i].in_use && slot->subscriptions[i].svc_idx == svc_idx &&
+		    slot->subscriptions[i].char_idx == char_idx) {
+			return &slot->subscriptions[i];
+		}
+	}
+
+	return NULL;
+}
+
+static const char *subscription_type_to_string(enum at_gatt_subscribe_type type)
+{
+	switch (type) {
+	case AT_GATT_SUBSCRIBE_TYPE_INDICATE:
+		return "ind";
+	case AT_GATT_SUBSCRIBE_TYPE_BOTH:
+		return "both";
+	case AT_GATT_SUBSCRIBE_TYPE_NOTIFY:
+	default:
+		return "not";
+	}
+}
+
+static void conn_slot_reset(struct conn_slot *slot)
+{
+	conn_slot_clear_subscriptions(slot);
+
+	if (slot->conn != NULL) {
+		bt_conn_unref(slot->conn);
+		slot->conn = NULL;
+	}
+	memset(slot->mac, 0, sizeof(slot->mac));
+	slot->addr_type = BT_ADDR_LE_RANDOM;
+	slot->phy = BT_GAP_LE_PHY_1M;
+	slot->handle = AT_BLE_INVALID_HANDLE;
+	slot->pending = false;
+	slot->in_use = false;
+	slot->pending_pairing_method = AT_PAIRING_METHOD_NONE;
+	slot->pending_pairing_passkey = 0;
+	slot->pending_pairing_oob_local_set = false;
+	slot->pending_pairing_oob_remote_set = false;
+	gatt_cache_clear(slot);
+}
+
+static struct conn_slot *conn_slot_alloc(uint8_t *out_id)
+{
+	for (uint8_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
+		if (!conn_slots[i].pending && !conn_slots[i].in_use &&
+		    conn_slots[i].conn == NULL) {
+			conn_slot_clear_subscriptions(&conn_slots[i]);
+			gatt_cache_clear(&conn_slots[i]);
+			conn_slots[i].id = i;
+			conn_slots[i].pending = true;
+			conn_slots[i].handle = AT_BLE_INVALID_HANDLE;
+			conn_slots[i].conn = NULL;
+			conn_slots[i].in_use = false;
+			if (out_id) {
+				*out_id = i;
+			}
+			return &conn_slots[i];
+		}
+	}
+	return NULL;
+}
+
+static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
+		if (conn_slots[i].conn == conn) {
+			return &conn_slots[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* GATT read callback */
+static uint8_t gatt_read_cb(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_params *params,
+			     const void *data, uint16_t length)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return BT_GATT_ITER_STOP;
+	}
+
+	if (err != 0) {
+		/* Read failed - defer UART output to work queue */
+		gatt_read_result.slot_id = slot->id;
+		gatt_read_result.err = err;
+		gatt_read_result.is_complete = true;
+		gatt_read_result.data_len = 0;
+		gatt_read_result.fmt_ascii = slot->read_fmt_ascii;
+		k_work_submit(&gatt_read_result_work);
+		return BT_GATT_ITER_STOP;
+	}
+
+	if (data == NULL) {
+		/* Read complete - defer UART output to work queue */
+		gatt_read_result.slot_id = slot->id;
+		gatt_read_result.err = 0;
+		gatt_read_result.is_complete = true;
+		gatt_read_result.fmt_ascii = slot->read_fmt_ascii;
+		/* Copy accumulated data */
+		if (slot->read_length > 0 && slot->read_length <= sizeof(gatt_read_result.data)) {
+			memcpy(gatt_read_result.data, slot->read_buffer, slot->read_length);
+			gatt_read_result.data_len = slot->read_length;
+		} else {
+			gatt_read_result.data_len = 0;
+		}
+		k_work_submit(&gatt_read_result_work);
+		return BT_GATT_ITER_STOP;
+	}
+
+	/* Accumulate data */
+	if (slot->read_length + length <= sizeof(slot->read_buffer)) {
+		memcpy(&slot->read_buffer[slot->read_length], data, length);
+		slot->read_length += length;
+		/* Continue reading if this is a long read - update offset in slot's params */
+		slot->read_params.single.offset += length;
+		return BT_GATT_ITER_CONTINUE;
+	} else {
+		/* Buffer overflow - defer UART output to work queue */
+		gatt_read_result.slot_id = slot->id;
+		gatt_read_result.err = BT_ATT_ERR_INVALID_PDU;
+		gatt_read_result.is_complete = true;
+		gatt_read_result.data_len = 0;
+		gatt_read_result.fmt_ascii = slot->read_fmt_ascii;
+		k_work_submit(&gatt_read_result_work);
+		return BT_GATT_ITER_STOP;
+	}
+}
+
+static uint8_t gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_subscribe_params *params,
+			      const void *data, uint16_t length)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return BT_GATT_ITER_STOP;
+	}
+
+	struct at_gatt_subscription *sub =
+		CONTAINER_OF(params, struct at_gatt_subscription, params);
+
+	if (!sub->in_use) {
+		return BT_GATT_ITER_STOP;
+	}
+
+	if (data == NULL) {
+		struct gatt_notify_msg msg = {
+			.slot_id = slot->id,
+			.svc_idx = sub->svc_idx,
+			.char_idx = sub->char_idx,
+			.type = sub->type,
+			.fmt_ascii = sub->fmt_ascii,
+			.removed = true,
+			.data_len = 0,
+		};
+
+		if (k_msgq_put(&gatt_notify_msgq, &msg, K_NO_WAIT) == 0) {
+			k_work_submit(&gatt_notify_work);
+		}
+		sub->in_use = false;
+		return BT_GATT_ITER_STOP;
+	}
+
+	struct gatt_notify_msg msg = {
+		.slot_id = slot->id,
+		.svc_idx = sub->svc_idx,
+		.char_idx = sub->char_idx,
+		.type = sub->type,
+		.fmt_ascii = sub->fmt_ascii,
+		.removed = false,
+		.data_len = MIN(length, (uint16_t)AT_BLE_MAX_NOTIFY_LEN),
+	};
+
+	if (msg.data_len > 0) {
+		memcpy(msg.data, data, msg.data_len);
+	}
+
+	if (k_msgq_put(&gatt_notify_msgq, &msg, K_NO_WAIT) == 0) {
+		k_work_submit(&gatt_notify_work);
+	}
+
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static void gatt_subscribe_status_cb(struct bt_conn *conn, uint8_t err,
+				     struct bt_gatt_subscribe_params *params)
+{
+	if (err == 0) {
+		return;
+	}
+
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	struct at_gatt_subscription *sub =
+		CONTAINER_OF(params, struct at_gatt_subscription, params);
+
+	char msg[96];
+	snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ERROR,err=%u", slot->id,
+		 sub->svc_idx, sub->char_idx, err);
+	at_uart_send_line(msg);
+
+	sub->in_use = false;
+}
+
+static struct conn_slot *conn_slot_find_active(uint8_t slot_id)
+{
+	if (slot_id >= ARRAY_SIZE(conn_slots)) {
+		return NULL;
+	}
+
+	if (!conn_slots[slot_id].in_use || conn_slots[slot_id].conn == NULL) {
+		return NULL;
+	}
+
+	return &conn_slots[slot_id];
+}
+
+/* Process GATT read result in work queue context */
+static void process_gatt_read_result_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct conn_slot *slot = conn_slot_find_active(gatt_read_result.slot_id);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	if (gatt_read_result.err != 0) {
+		/* Read failed */
+		char msg[96];
+		snprintf(msg, sizeof(msg), "GATTREAD id=%u,status=ERROR,err=%u",
+			 gatt_read_result.slot_id, gatt_read_result.err);
+		at_uart_send_line(msg);
+		slot->read_in_progress = false;
+		return;
+	}
+
+	if (gatt_read_result.is_complete) {
+		/* Read complete - send the accumulated data */
+		if (gatt_read_result.data_len > 0) {
+			char output[1024]; /* Enough for hex/ASCII data + prefix */
+			char *pos = output;
+			size_t remaining = sizeof(output);
+
+			pos += snprintf(pos, remaining, "GATTREAD id=%u,status=OK,data=",
+					gatt_read_result.slot_id);
+			remaining -= (pos - output);
+
+			if (gatt_read_result.fmt_ascii) {
+				/* Format data as ASCII string in double quotes */
+				if (remaining > 1) {
+					pos += snprintf(pos, remaining, "\"");
+					remaining--;
+				}
+				/* Copy ASCII data, escaping quotes if needed */
+				for (uint16_t i = 0; i < gatt_read_result.data_len && remaining > 1; i++) {
+					uint8_t byte = gatt_read_result.data[i];
+					if (byte == '"' && remaining > 2) {
+						/* Escape quote */
+						pos += snprintf(pos, remaining, "\\\"");
+						remaining -= 2;
+					} else if (byte >= 32 && byte <= 126) {
+						/* Printable ASCII character */
+						pos += snprintf(pos, remaining, "%c", byte);
+						remaining--;
+					} else if (remaining > 4) {
+						/* Non-printable character - output as \xXX */
+						pos += snprintf(pos, remaining, "\\x%02X", byte);
+						remaining -= 4;
+					} else {
+						break;
+					}
+				}
+				if (remaining > 1) {
+					pos += snprintf(pos, remaining, "\"");
+				}
+			} else {
+				/* Format data as hex string */
+				for (uint16_t i = 0; i < gatt_read_result.data_len && remaining > 2; i++) {
+					pos += snprintf(pos, remaining, "%02X", gatt_read_result.data[i]);
+					remaining -= 2;
+				}
+			}
+
+			at_uart_send_line(output);
+		} else {
+			char msg[96];
+			if (gatt_read_result.fmt_ascii) {
+				snprintf(msg, sizeof(msg), "GATTREAD id=%u,status=OK,data=\"\"",
+					 gatt_read_result.slot_id);
+			} else {
+				snprintf(msg, sizeof(msg), "GATTREAD id=%u,status=OK,data=",
+					 gatt_read_result.slot_id);
+			}
+			at_uart_send_line(msg);
+		}
+		slot->read_in_progress = false;
+	}
+}
+
+/* Process GATT write result in work queue context */
+static void process_gatt_write_result_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct conn_slot *slot = conn_slot_find_active(gatt_write_result.slot_id);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	if (gatt_write_result.err != 0) {
+		/* Write failed */
+		char msg[96];
+		snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=ERROR,err=%u",
+			 gatt_write_result.slot_id, gatt_write_result.err);
+		at_uart_send_line(msg);
+	} else {
+		/* Write succeeded */
+		char msg[96];
+		snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=OK",
+			 gatt_write_result.slot_id);
+		at_uart_send_line(msg);
+	}
+
+	slot->write_in_progress = false;
+}
+
+static void process_gatt_notify_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct gatt_notify_msg msg;
+
+	while (k_msgq_get(&gatt_notify_msgq, &msg, K_NO_WAIT) == 0) {
+		if (msg.removed) {
+			char line[96];
+			snprintf(line, sizeof(line), "GATTN id=%u,svc=%u,char=%u,status=UNSUB",
+				 msg.slot_id, msg.svc_idx, msg.char_idx);
+			at_uart_send_line(line);
+			continue;
+		}
+
+		char output[1152];
+		char *pos = output;
+		size_t remaining = sizeof(output);
+
+		pos += snprintf(pos, remaining, "GATTN id=%u,svc=%u,char=%u,type=%s,data=",
+				msg.slot_id, msg.svc_idx, msg.char_idx,
+				subscription_type_to_string(msg.type));
+		remaining = sizeof(output) - (pos - output);
+
+		if (msg.fmt_ascii) {
+			if (remaining > 1) {
+				*pos++ = '"';
+				remaining--;
+			}
+			for (uint16_t i = 0; i < msg.data_len && remaining > 1; i++) {
+				uint8_t byte = msg.data[i];
+				if (byte == '"' && remaining > 2) {
+					*pos++ = '\\';
+					*pos++ = '"';
+					remaining -= 2;
+				} else if (byte >= 32 && byte <= 126 && byte != '\\') {
+					*pos++ = (char)byte;
+					remaining--;
+				} else if (byte == '\\' && remaining > 2) {
+					*pos++ = '\\';
+					*pos++ = '\\';
+					remaining -= 2;
+				} else if (remaining > 4) {
+					int written = snprintf(pos, remaining, "\\x%02X", byte);
+					pos += written;
+					remaining -= written;
+				} else {
+					break;
+				}
+			}
+			if (remaining > 0) {
+				*pos++ = '"';
+				remaining--;
+			}
+			*pos = '\0';
+		} else {
+			for (uint16_t i = 0; i < msg.data_len && remaining > 2; i++) {
+				pos += snprintf(pos, remaining, "%02X", msg.data[i]);
+				remaining -= 2;
+			}
+		}
+
+		at_uart_send_line(output);
+	}
+}
+
+/* GATT write callback (for write with response) */
+static void gatt_write_cb(struct bt_conn *conn, uint8_t err,
+			  struct bt_gatt_write_params *params)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	/* Defer UART output to work queue */
+	gatt_write_result.slot_id = slot->id;
+	gatt_write_result.err = err;
+	k_work_submit(&gatt_write_result_work);
+}
+
+/* GATT write without response callback */
+static void gatt_write_without_response_cb(struct bt_conn *conn, void *user_data)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	/* Defer UART output to work queue (err=0 for success) */
+	gatt_write_result.slot_id = slot->id;
+	gatt_write_result.err = 0;
+	k_work_submit(&gatt_write_result_work);
+}
+
+static struct conn_slot *conn_slot_first_active(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
+		if (conn_slots[i].in_use && conn_slots[i].conn != NULL) {
+			return &conn_slots[i];
+		}
+	}
+
+	return NULL;
+}
+
+static uint16_t gatt_char_range_end(const struct conn_slot *slot, uint16_t service_index,
+				    uint16_t char_index)
+{
+	uint16_t end = slot->services[service_index].end_handle;
+
+	for (uint16_t i = char_index + 1; i < slot->char_count; i++) {
+		const struct at_ble_gatt_char *next = &slot->characteristics[i];
+
+		if (next->service_index == service_index) {
+			if (next->decl_handle > 0) {
+				uint16_t candidate = next->decl_handle - 1;
+
+				if (candidate < end) {
+					end = candidate;
+				}
+			}
+			break;
+		}
+	}
+
+	return end;
+}
+
+static void gatt_send_summary(struct conn_slot *slot)
+{
+	char line[256]; /* Increased size to accommodate props and UUID strings */
+
+	snprintf(line, sizeof(line), "GATT id=%u,status=OK,services=%u,chars=%u,descs=%u",
+		 slot->id, slot->service_count, slot->char_count, slot->desc_count);
+	at_uart_send_line(line);
+
+	for (uint16_t svc_idx = 0; svc_idx < slot->service_count; svc_idx++) {
+		char uuid_str[40];
+		uint16_t char_local_idx = 0; /* Per-service characteristic index */
+
+		at_ble_uuid_to_string(&slot->services[svc_idx].uuid, uuid_str, sizeof(uuid_str));
+		snprintf(line, sizeof(line), "svc[%u] handles=0x%04X-0x%04X uuid=%s", svc_idx,
+			 slot->services[svc_idx].start_handle, slot->services[svc_idx].end_handle,
+			 uuid_str);
+		at_uart_send_line(line);
+
+		for (uint16_t char_idx = 0; char_idx < slot->char_count; char_idx++) {
+			struct at_ble_gatt_char *ch = &slot->characteristics[char_idx];
+
+			if (ch->service_index != svc_idx) {
+				continue;
+			}
+
+			uint16_t desc_local_idx = 0; /* Per-characteristic descriptor index */
+			char props_str[32];
+
+			at_ble_uuid_to_string(&ch->uuid, uuid_str, sizeof(uuid_str));
+			format_gatt_props(ch->properties, props_str, sizeof(props_str));
+			snprintf(line, sizeof(line),
+				 "  char[%u] svc=%u handle=0x%04X value=0x%04X props=0x%02X (%s) uuid=%s",
+				 char_local_idx, svc_idx, ch->decl_handle, ch->value_handle,
+				 ch->properties, props_str, uuid_str);
+			at_uart_send_line(line);
+
+			for (uint16_t desc_idx = 0; desc_idx < slot->desc_count; desc_idx++) {
+				struct at_ble_gatt_desc *desc = &slot->descriptors[desc_idx];
+
+				if (desc->char_index != char_idx || desc->service_index != svc_idx) {
+					continue;
+				}
+
+				at_ble_uuid_to_string(&desc->uuid, uuid_str, sizeof(uuid_str));
+				snprintf(line, sizeof(line),
+					 "    desc[%u] svc=%u char=%u handle=0x%04X uuid=%s",
+					 desc_local_idx, svc_idx, char_local_idx,
+					 desc->handle, uuid_str);
+				at_uart_send_line(line);
+				desc_local_idx++;
+			}
+			char_local_idx++;
+		}
+	}
+	at_uart_send_line("ENDGATT");
+}
+
+static void gatt_discovery_complete(struct conn_slot *slot, int err)
+{
+	slot->gatt_discovery_in_progress = false;
+	slot->gatt_stage = AT_BLE_GATT_STAGE_IDLE;
+
+	if (err) {
+		char msg[96];
+
+		snprintf(msg, sizeof(msg), "GATT id=%u,status=ERROR,err=%d", slot->id, err);
+		at_uart_send_line(msg);
+		gatt_cache_clear(slot);
+		return;
+	}
+
+	slot->gatt_discovery_done = true;
+	gatt_send_summary(slot);
+}
+
+static int gatt_start_descriptor_discovery(struct conn_slot *slot);
+static int gatt_start_characteristic_discovery(struct conn_slot *slot);
+static uint8_t gatt_discover_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				struct bt_gatt_discover_params *params);
+
+static int gatt_start_descriptor_discovery(struct conn_slot *slot)
+{
+	if (slot->service_count == 0 || slot->char_count == 0) {
+		return 1;
+	}
+
+	while (slot->current_desc_service_index < slot->service_count) {
+		while (slot->current_desc_char_index < slot->char_count) {
+			struct at_ble_gatt_char *ch =
+				&slot->characteristics[slot->current_desc_char_index];
+
+			if (ch->service_index != slot->current_desc_service_index) {
+				slot->current_desc_char_index++;
+				continue;
+			}
+
+			uint16_t start = ch->value_handle + 1U;
+			uint16_t end = gatt_char_range_end(slot, slot->current_desc_service_index,
+							   slot->current_desc_char_index);
+
+			if (start > end) {
+				slot->current_desc_char_index++;
+				continue;
+			}
+
+			slot->pending_desc_char_index = slot->current_desc_char_index;
+			slot->discover_params.start_handle = start;
+			slot->discover_params.end_handle = end;
+			slot->discover_params.type = BT_GATT_DISCOVER_DESCRIPTOR;
+			slot->discover_params.uuid = NULL;
+			slot->discover_params.func = gatt_discover_cb;
+			slot->gatt_stage = AT_BLE_GATT_STAGE_DESCRIPTORS;
+
+			return bt_gatt_discover(slot->conn, &slot->discover_params);
+		}
+
+		slot->current_desc_service_index++;
+		slot->current_desc_char_index = 0;
+	}
+
+	return 1;
+}
+
+static int gatt_start_characteristic_discovery(struct conn_slot *slot)
+{
+	while (slot->current_service_index < slot->service_count) {
+		struct at_ble_gatt_service *svc = &slot->services[slot->current_service_index];
+
+		slot->discover_params.start_handle = svc->start_handle;
+		slot->discover_params.end_handle = svc->end_handle;
+		slot->discover_params.type = BT_GATT_DISCOVER_CHARACTERISTIC;
+		slot->discover_params.uuid = NULL;
+		slot->discover_params.func = gatt_discover_cb;
+		slot->gatt_stage = AT_BLE_GATT_STAGE_CHARACTERISTICS;
+
+		return bt_gatt_discover(slot->conn, &slot->discover_params);
+	}
+
+	return 1;
+}
+
+static uint8_t gatt_discover_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				struct bt_gatt_discover_params *params)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return BT_GATT_ITER_STOP;
+	}
+
+	switch (slot->gatt_stage) {
+	case AT_BLE_GATT_STAGE_SERVICES:
+		if (attr == NULL) {
+			slot->current_service_index = 0;
+			slot->current_char_index = slot->char_count;
+			slot->current_desc_service_index = 0;
+			slot->current_desc_char_index = 0;
+			int err = gatt_start_characteristic_discovery(slot);
+
+			if (err == 0) {
+				return BT_GATT_ITER_STOP;
+			} else if (err == 1) {
+				err = gatt_start_descriptor_discovery(slot);
+				if (err == 0) {
+					return BT_GATT_ITER_STOP;
+				} else if (err == 1) {
+					gatt_discovery_complete(slot, 0);
+				} else {
+					gatt_discovery_complete(slot, err);
+				}
+				return BT_GATT_ITER_STOP;
+			}
+
+			gatt_discovery_complete(slot, err);
+			return BT_GATT_ITER_STOP;
+		}
+
+		if (slot->service_count >= AT_BLE_MAX_GATT_SERVICES) {
+			gatt_discovery_complete(slot, -ENOMEM);
+			return BT_GATT_ITER_STOP;
+		}
+
+		const struct bt_gatt_service_val *value = attr->user_data;
+		struct at_ble_gatt_service *svc = &slot->services[slot->service_count++];
+
+		svc->start_handle = attr->handle;
+		svc->end_handle = value->end_handle;
+		at_ble_uuid_copy(&svc->uuid, value->uuid);
+		return BT_GATT_ITER_CONTINUE;
+
+	case AT_BLE_GATT_STAGE_CHARACTERISTICS:
+		if (attr == NULL) {
+			slot->current_service_index++;
+			int err = gatt_start_characteristic_discovery(slot);
+
+			if (err == 0) {
+				return BT_GATT_ITER_STOP;
+			} else if (err == 1) {
+				slot->current_desc_service_index = 0;
+				slot->current_desc_char_index = 0;
+				err = gatt_start_descriptor_discovery(slot);
+
+				if (err == 0) {
+					return BT_GATT_ITER_STOP;
+				} else if (err == 1) {
+					gatt_discovery_complete(slot, 0);
+				} else {
+					gatt_discovery_complete(slot, err);
+				}
+				return BT_GATT_ITER_STOP;
+			}
+
+			gatt_discovery_complete(slot, err);
+			return BT_GATT_ITER_STOP;
+		}
+
+		if (slot->char_count >= AT_BLE_MAX_GATT_CHARACTERISTICS) {
+			gatt_discovery_complete(slot, -ENOMEM);
+			return BT_GATT_ITER_STOP;
+		}
+
+		const struct bt_gatt_chrc *chrc = attr->user_data;
+		struct at_ble_gatt_char *ch = &slot->characteristics[slot->char_count++];
+
+		ch->decl_handle = attr->handle;
+		ch->value_handle = chrc->value_handle;
+		ch->properties = chrc->properties;
+		ch->service_index = slot->current_service_index;
+		at_ble_uuid_copy(&ch->uuid, chrc->uuid);
+		return BT_GATT_ITER_CONTINUE;
+
+	case AT_BLE_GATT_STAGE_DESCRIPTORS:
+		if (attr == NULL) {
+			slot->current_desc_char_index++;
+			int err = gatt_start_descriptor_discovery(slot);
+
+			if (err == 0) {
+				return BT_GATT_ITER_STOP;
+			} else if (err == 1) {
+				gatt_discovery_complete(slot, 0);
+			} else {
+				gatt_discovery_complete(slot, err);
+			}
+			return BT_GATT_ITER_STOP;
+		}
+
+		if (slot->desc_count >= AT_BLE_MAX_GATT_DESCRIPTORS) {
+			gatt_discovery_complete(slot, -ENOMEM);
+			return BT_GATT_ITER_STOP;
+		}
+
+		struct at_ble_gatt_desc *desc = &slot->descriptors[slot->desc_count++];
+
+		desc->handle = attr->handle;
+		desc->service_index = slot->current_desc_service_index;
+		desc->char_index = slot->pending_desc_char_index;
+		at_ble_uuid_copy(&desc->uuid, attr->uuid);
+		return BT_GATT_ITER_CONTINUE;
+
+	default:
+		return BT_GATT_ITER_STOP;
+	}
+}
+
+/* Connection callback */
+static void connected(struct bt_conn *conn, uint8_t err)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	if (err) {
+		char error_msg[96];
+		snprintf(error_msg, sizeof(error_msg),
+			 "Could not connect to %s (id=%u err=%d)", mac_str, slot->id, err);
+		at_uart_send_line(error_msg);
+		conn_slot_reset(slot);
+		return;
+	}
+
+	slot->pending = false;
+	slot->in_use = true;
+	if (bt_hci_get_conn_handle(conn, &slot->handle) != 0) {
+		slot->handle = AT_BLE_INVALID_HANDLE;
+	}
+
+	char ok_msg[96];
+	snprintf(ok_msg, sizeof(ok_msg), "CONNECTED id=%u,mac=%s", slot->id, mac_str);
+	at_uart_send_line(ok_msg);
+}
+
+/* Disconnection callback */
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	char msg[64];
+	snprintf(msg, sizeof(msg), "DISCONNECTED id=%u,reason=0x%02X", slot->id, reason);
+	at_uart_send_line(msg);
+
+	if (slot->gatt_discovery_in_progress) {
+		gatt_discovery_complete(slot, -ECONNABORTED);
+	}
+
+	conn_slot_reset(slot);
+}
+
+/* Security changed callback */
+static void security_changed(struct bt_conn *conn, bt_security_t level,
+			     enum bt_security_err err)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	if (err == 0) {
+		/* Security level changed successfully */
+		char msg[96];
+		snprintf(msg, sizeof(msg), "PAIRING_SECURITY_CHANGED id=%u,mac=%s,level=%u",
+			 slot->id, mac_str, level);
+		at_uart_send_line(msg);
+	} else {
+		/* Security change failed */
+		char msg[96];
+		snprintf(msg, sizeof(msg), "PAIRING_SECURITY_CHANGED id=%u,mac=%s,level=%u,err=%u",
+			 slot->id, mac_str, level, err);
+		at_uart_send_line(msg);
+	}
+}
+
+/* Authentication callbacks */
+static void auth_cancel(struct bt_conn *conn)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	char msg[64];
+	snprintf(msg, sizeof(msg), "PAIRING_CANCELLED id=%u,mac=%s", slot->id, mac_str);
+	at_uart_send_line(msg);
+}
+
+static void pairing_confirm(struct bt_conn *conn)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+	char iocap_str[128];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	/* Check if justworks is the ONLY method enabled in iocap setting */
+	int ret = at_settings_get_string("iocap", iocap_str, sizeof(iocap_str));
+	bool auto_confirm = false;
+
+	if (ret >= 0 && strlen(iocap_str) > 0) {
+		/* Check if "justworks" is in the iocap string */
+		bool has_justworks = iocap_has_method(iocap_str, "justworks");
+		
+		if (has_justworks) {
+			/* Only auto-confirm if justworks is the ONLY method enabled */
+			/* Check if any other methods are also enabled */
+			bool has_other_methods = (iocap_has_method(iocap_str, "passkey_entry") ||
+						  iocap_has_method(iocap_str, "passkey_display") ||
+						  iocap_has_method(iocap_str, "passkey_compare") ||
+						  iocap_has_method(iocap_str, "out-of-band"));
+			
+			/* Auto-confirm only if justworks is enabled and no other methods */
+			auto_confirm = !has_other_methods;
+		}
+	} else {
+		/* Default: auto-confirm just works if iocap not set */
+		auto_confirm = true;
+	}
+
+	if (auto_confirm) {
+		/* Auto-confirm just works pairing */
+		bt_conn_auth_pairing_confirm(conn);
+	} else {
+		/* Wait for user confirmation */
+		slot->pending_pairing_method = AT_PAIRING_METHOD_JUSTWORKS;
+	}
+
+	char msg[64];
+	snprintf(msg, sizeof(msg), "PAIRING_CONFIRM id=%u,mac=%s", slot->id, mac_str);
+	at_uart_send_line(msg);
+}
+
+static void passkey_display(struct bt_conn *conn, unsigned int passkey)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	slot->pending_pairing_method = AT_PAIRING_METHOD_PASSKEY_DISPLAY;
+	slot->pending_pairing_passkey = passkey;
+
+	char msg[96];
+	snprintf(msg, sizeof(msg), "PAIRING_PASSKEY_DISPLAY id=%u,mac=%s,passkey=%06u", slot->id,
+		 mac_str, passkey);
+	at_uart_send_line(msg);
+}
+
+static void passkey_entry(struct bt_conn *conn)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	slot->pending_pairing_method = AT_PAIRING_METHOD_PASSKEY_ENTRY;
+	slot->pending_pairing_passkey = 0;
+
+	char msg[64];
+	snprintf(msg, sizeof(msg), "PAIRING_PASSKEY_ENTRY id=%u,mac=%s", slot->id, mac_str);
+	at_uart_send_line(msg);
+}
+
+static void passkey_confirm(struct bt_conn *conn, unsigned int passkey)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	slot->pending_pairing_method = AT_PAIRING_METHOD_PASSKEY_CONFIRM;
+	slot->pending_pairing_passkey = passkey;
+
+	char msg[96];
+	snprintf(msg, sizeof(msg), "PAIRING_PASSKEY_CONFIRM id=%u,mac=%s,passkey=%06u", slot->id,
+		 mac_str, passkey);
+	at_uart_send_line(msg);
+}
+
+static void oob_data_request(struct bt_conn *conn, struct bt_conn_oob_info *info)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	slot->pending_pairing_method = AT_PAIRING_METHOD_OOB;
+	slot->pending_pairing_passkey = 0;
+	slot->pending_pairing_oob_local_set = false;
+	slot->pending_pairing_oob_remote_set = false;
+
+	char msg[128];
+	if (info->type == BT_CONN_OOB_LE_SC) {
+		if (info->lesc.oob_config == BT_CONN_OOB_LOCAL_ONLY) {
+			snprintf(msg, sizeof(msg), "PAIRING_OOB_REQUEST id=%u,mac=%s,oob_type=local",
+				 slot->id, mac_str);
+		} else if (info->lesc.oob_config == BT_CONN_OOB_REMOTE_ONLY) {
+			snprintf(msg, sizeof(msg), "PAIRING_OOB_REQUEST id=%u,mac=%s,oob_type=remote",
+				 slot->id, mac_str);
+		} else {
+			snprintf(msg, sizeof(msg), "PAIRING_OOB_REQUEST id=%u,mac=%s,oob_type=both",
+				 slot->id, mac_str);
+		}
+	} else {
+		snprintf(msg, sizeof(msg), "PAIRING_OOB_REQUEST id=%u,mac=%s", slot->id, mac_str);
+	}
+	at_uart_send_line(msg);
+}
+
+/* Pairing information callbacks */
+static void pairing_complete(struct bt_conn *conn, bool bonded)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	char msg[96];
+	snprintf(msg, sizeof(msg), "PAIRING_COMPLETE id=%u,mac=%s,bonded=%s", slot->id, mac_str,
+		 bonded ? "yes" : "no");
+	at_uart_send_line(msg);
+}
+
+static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	char mac_str[13];
+
+	if (slot == NULL) {
+		return;
+	}
+
+	format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+
+	char msg[96];
+	snprintf(msg, sizeof(msg), "PAIRING_FAILED id=%u,mac=%s,reason=%u", slot->id, mac_str,
+		 reason);
+	at_uart_send_line(msg);
+}
+
+BT_CONN_CB_DEFINE(conn_callbacks) = {
+	.connected = connected,
+	.disconnected = disconnected,
+	.security_changed = security_changed,
+};
+
+int at_ble_disconnect(uint8_t slot_id)
+{
+	struct conn_slot *slot;
+
+	if (slot_id == AT_BLE_CONN_INDEX_ANY) {
+		slot = conn_slot_first_active();
+	} else {
+		slot = conn_slot_find_active(slot_id);
+	}
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	return bt_conn_disconnect(slot->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+}
+
+int at_ble_pairing_start(uint8_t slot_id, bt_security_t level)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL || slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+	/* Validate that the requested security level is compatible with current iocap setting */
+	if (!is_security_level_compatible(level)) {
+		return -EINVAL;
+	}
+
+	/* Request the specified security level - this will trigger pairing if not already paired */
+	int err = bt_conn_set_security(slot->conn, level);
+
+	return err;
+}
+
+int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int passkey,
+			   const uint8_t *oob_local, const uint8_t *oob_remote)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL || slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (slot->pending_pairing_method == AT_PAIRING_METHOD_NONE) {
+		return -EINVAL; /* No pending pairing */
+	}
+
+	struct bt_conn *conn = slot->conn;
+	int err;
+
+	switch (slot->pending_pairing_method) {
+	case AT_PAIRING_METHOD_JUSTWORKS:
+		if (strcmp(action, "accept") == 0) {
+			err = bt_conn_auth_pairing_confirm(conn);
+		} else if (strcmp(action, "reject") == 0) {
+			err = bt_conn_auth_cancel(conn);
+		} else {
+			return -EINVAL;
+		}
+		break;
+
+	case AT_PAIRING_METHOD_PASSKEY_ENTRY:
+		if (strcmp(action, "passkey") == 0) {
+			if (passkey > 999999) {
+				return -ERANGE;
+			}
+			err = bt_conn_auth_passkey_entry(conn, passkey);
+		} else {
+			return -EINVAL;
+		}
+		break;
+
+	case AT_PAIRING_METHOD_PASSKEY_DISPLAY:
+		if (strcmp(action, "confirm") == 0 || strcmp(action, "accept") == 0) {
+			err = bt_conn_auth_passkey_confirm(conn);
+		} else if (strcmp(action, "reject") == 0) {
+			err = bt_conn_auth_cancel(conn);
+		} else {
+			return -EINVAL;
+		}
+		break;
+
+	case AT_PAIRING_METHOD_PASSKEY_CONFIRM:
+		if (strcmp(action, "confirm") == 0 || strcmp(action, "accept") == 0) {
+			err = bt_conn_auth_passkey_confirm(conn);
+		} else if (strcmp(action, "reject") == 0) {
+			err = bt_conn_auth_cancel(conn);
+		} else {
+			return -EINVAL;
+		}
+		break;
+
+	case AT_PAIRING_METHOD_OOB:
+		if (strcmp(action, "oob") == 0) {
+			struct bt_le_oob_sc_data local_oob;
+			struct bt_le_oob_sc_data remote_oob;
+			const struct bt_le_oob_sc_data *local_ptr = NULL;
+			const struct bt_le_oob_sc_data *remote_ptr = NULL;
+
+			if (oob_local != NULL) {
+				memcpy(local_oob.r, oob_local, 16);
+				local_ptr = &local_oob;
+			}
+
+			if (oob_remote != NULL) {
+				memcpy(remote_oob.r, oob_remote, 16);
+				remote_ptr = &remote_oob;
+			}
+
+			err = bt_le_oob_set_sc_data(conn, local_ptr, remote_ptr);
+		} else {
+			return -EINVAL;
+		}
+		break;
+
+	default:
+		return -EINVAL;
+	}
+
+	if (err) {
+		return err;
+	}
+
+	/* Clear pending pairing state after successful response */
+	slot->pending_pairing_method = AT_PAIRING_METHOD_NONE;
+	slot->pending_pairing_passkey = 0;
+	slot->pending_pairing_oob_local_set = false;
+	slot->pending_pairing_oob_remote_set = false;
+
+	return 0;
+}
+
+int at_ble_connect(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type)
+{
+	int err;
+	bt_addr_le_t addr;
+	int32_t slave_latency;
+	int32_t scan_interval, scan_window;
+	int32_t scan_interval_coded, scan_window_coded;
+	int ret;
+
+	if (mac_addr == NULL) {
+		return -EINVAL;
+	}
+
+	/* Reserve a slot for this connection attempt */
+	uint8_t slot_id;
+	struct conn_slot *slot = conn_slot_alloc(&slot_id);
+
+	if (slot == NULL) {
+		at_uart_send_line("Could not initiate connection (no free slots)");
+		return 0;
+	}
+
+	memcpy(slot->mac, mac_addr, sizeof(slot->mac));
+	slot->addr_type = addr_type;
+	slot->phy = phy;
+	slot->conn = NULL;
+
+	/* Copy MAC address bytes for bt_addr_le_t */
+	for (int i = 0; i < 6; i++) {
+		addr.a.val[i] = mac_addr[i];
+	}
+	addr.type = addr_type;
+
+	/* Stop active scanning before initiating a connection */
+	if (scanning_active) {
+		int scan_stop_err = at_ble_scan_stop();
+		if (scan_stop_err < 0 && scan_stop_err != -EALREADY) {
+			conn_slot_reset(slot);
+			return scan_stop_err;
+		}
+	}
+
+	/* Load slave latency from settings */
+	ret = at_settings_get("slave_latency", &slave_latency);
+	if (ret < 0) {
+		/* Fall back to default if settings not available */
+		slave_latency = 0;
+	}
+
+	/* Load supervision timeout from settings */
+	int32_t sup_timeout;
+	ret = at_settings_get("sup_timeout", &sup_timeout);
+	if (ret < 0) {
+		/* Fall back to default if settings not available (4000ms = 400 in units of 10ms) */
+		sup_timeout = 400;
+	}
+
+	/* Load connection interval min and max from settings */
+	int32_t conn_int_min, conn_int_max;
+	ret = at_settings_get("conn_int_min", &conn_int_min);
+	if (ret < 0) {
+		/* Fall back to default if settings not available (30ms = 24 in units of 1.25ms) */
+		conn_int_min = BT_GAP_INIT_CONN_INT_MIN;
+	}
+	ret = at_settings_get("conn_int_max", &conn_int_max);
+	if (ret < 0) {
+		/* Fall back to default if settings not available (50ms = 40 in units of 1.25ms) */
+		conn_int_max = BT_GAP_INIT_CONN_INT_MAX;
+	}
+
+	/* Create connection parameters with PHY */
+	/* Load scan interval and window from settings */
+
+	ret = at_settings_get("scan_interval", &scan_interval);
+	if (ret < 0) {
+		/* Fall back to default if settings not available */
+		scan_interval = BT_GAP_SCAN_FAST_INTERVAL;
+	}
+
+	ret = at_settings_get("scan_window", &scan_window);
+	if (ret < 0) {
+		/* Fall back to default if settings not available */
+		scan_window = BT_GAP_SCAN_FAST_WINDOW;
+	}
+
+	ret = at_settings_get("scan_interval_coded", &scan_interval_coded);
+	if (ret < 0) {
+		/* Fall back to default if settings not available */
+		scan_interval_coded = BT_GAP_SCAN_FAST_INTERVAL;
+	}
+
+	ret = at_settings_get("scan_window_coded", &scan_window_coded);
+	if (ret < 0) {
+		/* Fall back to default if settings not available */
+		scan_window_coded = BT_GAP_SCAN_FAST_WINDOW;
+	}
+
+	/* Load connection timeout from settings */
+	int32_t conn_timeout_sec;
+	ret = at_settings_get("conn_timeout", &conn_timeout_sec);
+	if (ret < 0) {
+		/* Fall back to default if settings not available (30 seconds) */
+		conn_timeout_sec = 30;
+	}
+	/* Convert seconds to units of 10ms for create_param.timeout */
+	uint16_t conn_timeout_10ms = (uint16_t)(conn_timeout_sec * 100);
+
+	struct bt_le_conn_param conn_param = {
+		.interval_min = (uint16_t)conn_int_min, /* Connection interval min (in units of 1.25ms) */
+		.interval_max = (uint16_t)conn_int_max, /* Connection interval max (in units of 1.25ms) */
+		.latency = (uint16_t)slave_latency,
+		.timeout = (uint16_t)sup_timeout, /* Supervision timeout (in units of 10ms) */
+	};
+
+	struct bt_conn_le_create_param create_param = {
+		.options = 0,
+		.interval = (uint16_t)scan_interval,
+		.window = (uint16_t)scan_window,
+		.interval_coded = (uint16_t)scan_interval_coded,
+		.window_coded = (uint16_t)scan_window_coded,
+		.timeout = conn_timeout_10ms, /* Connection timeout (in units of 10ms) */
+	};
+
+	/* Set PHY option */
+	if (phy == BT_GAP_LE_PHY_CODED) {
+		create_param.options |= BT_CONN_LE_OPT_CODED;
+	}
+
+	/* Create connection (asynchronous - callback will handle result) */
+	err = bt_conn_le_create(&addr, &create_param, &conn_param, &slot->conn);
+	if (err) {
+		/* Immediate error (e.g., invalid parameters) - send error message */
+		char mac_str[13];
+		char error_msg[96];
+
+		format_mac_string(slot->mac, mac_str, sizeof(mac_str));
+		snprintf(error_msg, sizeof(error_msg),
+			 "Could not initiate connection to %s (id=%u err=%d)", mac_str, slot->id,
+			 err);
+		at_uart_send_line(error_msg);
+		conn_slot_reset(slot);
+		/* Still return 0 to indicate command was properly formatted */
+		return 0;
+	}
+
+	/* Connection attempt started - return success immediately */
+	return 0;
+}
+
+int at_ble_gattwrite(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16_t desc_idx,
+		     bool desc_idx_valid, const uint8_t *data, uint16_t data_len,
+		     enum at_gatt_write_mode mode)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (!slot->gatt_discovery_done) {
+		return -EAGAIN; /* GATT table not discovered yet */
+	}
+
+	if (slot->write_in_progress) {
+		return -EBUSY;
+	}
+
+	if (data_len == 0 || data_len > sizeof(slot->write_buffer)) {
+		return -EINVAL;
+	}
+
+	/* Find the handle from hierarchical indices */
+	uint16_t handle = gatt_find_handle(slot, svc_idx, char_idx, desc_idx, desc_idx_valid);
+
+	if (handle == AT_BLE_INVALID_HANDLE) {
+		return -ENOENT;
+	}
+
+	/* Copy write data to slot buffer */
+	memcpy(slot->write_buffer, data, data_len);
+	slot->write_length = data_len;
+	slot->write_in_progress = true;
+
+	int err;
+
+	/* Check if writing to a descriptor or characteristic */
+	if (desc_idx_valid) {
+		/* Descriptors must use write with response */
+		if (mode != AT_GATT_WRITE_MODE_AUTO) {
+			slot->write_in_progress = false;
+			return -EOPNOTSUPP;
+		}
+
+		memset(&slot->write_params, 0, sizeof(slot->write_params));
+		slot->write_params.func = gatt_write_cb;
+		slot->write_params.handle = handle;
+		slot->write_params.offset = 0;
+		slot->write_params.data = slot->write_buffer;
+		slot->write_params.length = data_len;
+
+		err = bt_gatt_write(slot->conn, &slot->write_params);
+	} else {
+		/* Writing to a characteristic - check properties */
+		struct at_ble_gatt_char *ch = gatt_find_char(slot, svc_idx, char_idx, NULL);
+
+		if (ch == NULL) {
+			slot->write_in_progress = false;
+			return -ENOENT;
+		}
+
+		bool has_write = (ch->properties & BT_GATT_CHRC_WRITE) != 0;
+		bool has_write_without_resp = (ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP) != 0;
+
+		if (!has_write && !has_write_without_resp) {
+			slot->write_in_progress = false;
+			return -EOPNOTSUPP;
+		}
+
+		if (mode != AT_GATT_WRITE_MODE_AUTO && !(has_write && has_write_without_resp)) {
+			slot->write_in_progress = false;
+			return -EOPNOTSUPP;
+		}
+
+		bool use_request;
+
+		switch (mode) {
+		case AT_GATT_WRITE_MODE_REQUEST:
+			if (!has_write) {
+				slot->write_in_progress = false;
+				return -EOPNOTSUPP;
+			}
+			use_request = true;
+			break;
+		case AT_GATT_WRITE_MODE_COMMAND:
+			if (!has_write_without_resp) {
+				slot->write_in_progress = false;
+				return -EOPNOTSUPP;
+			}
+			use_request = false;
+			break;
+		case AT_GATT_WRITE_MODE_AUTO:
+		default:
+			use_request = has_write;
+			break;
+		}
+
+		if (use_request) {
+			memset(&slot->write_params, 0, sizeof(slot->write_params));
+			slot->write_params.func = gatt_write_cb;
+			slot->write_params.handle = handle;
+			slot->write_params.offset = 0;
+			slot->write_params.data = slot->write_buffer;
+			slot->write_params.length = data_len;
+
+			err = bt_gatt_write(slot->conn, &slot->write_params);
+		} else {
+			err = bt_gatt_write_without_response_cb(slot->conn, handle,
+								slot->write_buffer, data_len,
+								false, /* sign */
+								gatt_write_without_response_cb,
+								NULL);
+		}
+	}
+
+	if (err) {
+		slot->write_in_progress = false;
+		return err;
+	}
+
+	return 0;
+}
+
+int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
+			 enum at_gatt_subscribe_type type, bool fmt_ascii)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (!slot->gatt_discovery_done) {
+		return -EAGAIN;
+	}
+
+	bool want_notify = (type == AT_GATT_SUBSCRIBE_TYPE_NOTIFY ||
+			    type == AT_GATT_SUBSCRIBE_TYPE_BOTH);
+	bool want_indicate = (type == AT_GATT_SUBSCRIBE_TYPE_INDICATE ||
+			      type == AT_GATT_SUBSCRIBE_TYPE_BOTH);
+
+	if (!want_notify && !want_indicate) {
+		return -EINVAL;
+	}
+
+	uint16_t char_global_idx;
+	struct at_ble_gatt_char *ch = gatt_find_char(slot, svc_idx, char_idx, &char_global_idx);
+
+	if (ch == NULL) {
+		return -ENOENT;
+	}
+
+	if (want_notify && !(ch->properties & BT_GATT_CHRC_NOTIFY)) {
+		return -EOPNOTSUPP;
+	}
+
+	if (want_indicate && !(ch->properties & BT_GATT_CHRC_INDICATE)) {
+		return -EOPNOTSUPP;
+	}
+
+	if (subscription_find_by_handle(slot, ch->value_handle) != NULL ||
+	    subscription_find_by_indices(slot, svc_idx, char_idx) != NULL) {
+		return -EALREADY;
+	}
+
+	uint16_t ccc_handle = gatt_find_ccc_handle(slot, char_global_idx);
+
+	if (ccc_handle == AT_BLE_INVALID_HANDLE) {
+		return -ENOENT;
+	}
+
+	struct at_gatt_subscription *sub = subscription_alloc(slot);
+
+	if (sub == NULL) {
+		return -ENOMEM;
+	}
+
+	sub->in_use = true;
+	sub->svc_idx = svc_idx;
+	sub->char_idx = char_idx;
+	sub->type = type;
+	sub->fmt_ascii = fmt_ascii;
+	sub->value_handle = ch->value_handle;
+	sub->ccc_handle = ccc_handle;
+
+	memset(&sub->params, 0, sizeof(sub->params));
+	sub->params.notify = gatt_notify_cb;
+	sub->params.subscribe = gatt_subscribe_status_cb;
+	sub->params.value_handle = ch->value_handle;
+	sub->params.ccc_handle = ccc_handle;
+	if (want_notify) {
+		sub->params.value |= BT_GATT_CCC_NOTIFY;
+	}
+	if (want_indicate) {
+		sub->params.value |= BT_GATT_CCC_INDICATE;
+	}
+	atomic_set_bit(sub->params.flags, BT_GATT_SUBSCRIBE_FLAG_VOLATILE);
+
+	int err = bt_gatt_subscribe(slot->conn, &sub->params);
+
+	if (err) {
+		sub->in_use = false;
+		memset(&sub->params, 0, sizeof(sub->params));
+		return err;
+	}
+
+	char msg[96];
+	snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ON,type=%s", slot->id,
+		 sub->svc_idx, sub->char_idx, subscription_type_to_string(sub->type));
+	at_uart_send_line(msg);
+
+	return 0;
+}
+
+int at_ble_gattunsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	struct at_gatt_subscription *sub = subscription_find_by_indices(slot, svc_idx, char_idx);
+
+	if (sub == NULL) {
+		return -ENOENT;
+	}
+
+	int err = bt_gatt_unsubscribe(slot->conn, &sub->params);
+
+	if (err) {
+		return err;
+	}
+
+	return 0;
+}
+
+int at_ble_gattquery(uint8_t slot_id)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (slot->gatt_discovery_in_progress) {
+		return -EBUSY;
+	}
+
+	gatt_cache_clear(slot);
+	slot->gatt_discovery_in_progress = true;
+	slot->gatt_stage = AT_BLE_GATT_STAGE_SERVICES;
+	slot->discover_params.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+	slot->discover_params.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	slot->discover_params.type = BT_GATT_DISCOVER_PRIMARY;
+	slot->discover_params.uuid = NULL;
+	slot->discover_params.func = gatt_discover_cb;
+
+	int err = bt_gatt_discover(slot->conn, &slot->discover_params);
+
+	if (err) {
+		slot->gatt_discovery_in_progress = false;
+		slot->gatt_stage = AT_BLE_GATT_STAGE_IDLE;
+	}
+
+	return err;
+}
+
+int at_ble_gattread(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16_t desc_idx,
+		    bool desc_idx_valid, bool fmt_ascii)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (!slot->gatt_discovery_done) {
+		return -EAGAIN; /* GATT table not discovered yet */
+	}
+
+	if (slot->read_in_progress) {
+		return -EBUSY;
+	}
+
+	/* Find the handle from hierarchical indices */
+	uint16_t handle = gatt_find_handle(slot, svc_idx, char_idx, desc_idx, desc_idx_valid);
+
+	if (handle == AT_BLE_INVALID_HANDLE) {
+		return -ENOENT;
+	}
+
+	/* Initialize read parameters */
+	memset(&slot->read_params, 0, sizeof(slot->read_params));
+	slot->read_params.func = gatt_read_cb;
+	slot->read_params.handle_count = 1;
+	slot->read_params.single.handle = handle;
+	slot->read_params.single.offset = 0;
+	slot->read_length = 0;
+	slot->read_fmt_ascii = fmt_ascii;
+	slot->read_in_progress = true;
+
+	int err = bt_gatt_read(slot->conn, &slot->read_params);
+
+	if (err) {
+		slot->read_in_progress = false;
+		return err;
+	}
+
+	return 0;
+}
+
+uint8_t at_get_supported_phys(void)
+{
+	uint8_t mask = BIT(0); /* 1M PHY always available */
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_2M)) {
+		mask |= BIT(1);
+	}
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_CODED)) {
+		mask |= BIT(2);
+	}
+
+	return mask;
+}
+
+/* Callback for bt_foreach_bond to collect bond information */
+static void bond_list_callback(const struct bt_bond_info *info, void *user_data)
+{
+	struct bond_list_data *data = (struct bond_list_data *)user_data;
+
+	if (data->count >= 16) {
+		return; /* Limit reached */
+	}
+
+	char mac_str[13];
+	uint8_t type_val;
+	format_mac_address(mac_str, sizeof(mac_str), &info->addr, &type_val);
+
+	snprintf(data->bonds[data->count], sizeof(data->bonds[data->count]),
+		 "BOND mac=%s,type=%u", mac_str, type_val);
+	data->count++;
+}
+
+/* Work queue handler to process bond list */
+static void process_bond_list_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Send summary if there are bonds */
+	if (bond_list_result.count > 0) {
+		char summary[32];
+		snprintf(summary, sizeof(summary), "BONDLIST count=%u", bond_list_result.count);
+		at_uart_send_line(summary);
+	} else {
+		at_uart_send_line("BONDLIST count=0");
+	}
+
+	/* Send each bond entry */
+	for (uint8_t i = 0; i < bond_list_result.count; i++) {
+		at_uart_send_line(bond_list_result.bonds[i]);
+	}
+}
+
+/* Data structure for bond test callback */
+struct bond_test_data {
+	const bt_addr_le_t *target_addr;
+	bool found;
+};
+
+/* Callback for bt_foreach_bond to check if a specific bond exists */
+static void bond_test_callback(const struct bt_bond_info *info, void *user_data)
+{
+	struct bond_test_data *data = (struct bond_test_data *)user_data;
+
+	if (bt_addr_le_cmp(&info->addr, data->target_addr) == 0) {
+		data->found = true;
+	}
+}
+
+int at_ble_bond_delete(const uint8_t *mac_addr)
+{
+	bt_addr_le_t addr;
+	struct bond_test_data test_data;
+	int err;
+
+	if (mac_addr == NULL) {
+		return -EINVAL;
+	}
+
+	/* Copy MAC address bytes (reverse order for bt_addr_le_t) */
+	for (int i = 0; i < 6; i++) {
+		addr.a.val[i] = mac_addr[5 - i];
+	}
+
+	/* First, check if bond exists with public address type */
+	addr.type = BT_ADDR_LE_PUBLIC;
+	test_data.target_addr = &addr;
+	test_data.found = false;
+	bt_foreach_bond(BT_ID_DEFAULT, bond_test_callback, &test_data);
+	if (test_data.found) {
+		/* Bond exists with public address type, delete it */
+		err = bt_unpair(BT_ID_DEFAULT, &addr);
+		return err;
+	}
+
+	/* Check if bond exists with random address type */
+	addr.type = BT_ADDR_LE_RANDOM;
+	test_data.target_addr = &addr;
+	test_data.found = false;
+	bt_foreach_bond(BT_ID_DEFAULT, bond_test_callback, &test_data);
+	if (test_data.found) {
+		/* Bond exists with random address type, delete it */
+		err = bt_unpair(BT_ID_DEFAULT, &addr);
+		return err;
+	}
+
+	/* Bond not found */
+	return -ENOENT;
+}
+
+int at_ble_bond_delete_all(void)
+{
+	/* Delete all bonds by passing NULL as the address */
+	return bt_unpair(BT_ID_DEFAULT, NULL);
+}
+
+int at_ble_bond_list(void)
+{
+	/* Clear previous results */
+	memset(&bond_list_result, 0, sizeof(bond_list_result));
+
+	/* Collect bond information (callback runs in stack context) */
+	bt_foreach_bond(BT_ID_DEFAULT, bond_list_callback, &bond_list_result);
+
+	/* Submit work to send results via UART (in work queue context) */
+	k_work_submit(&bond_list_work);
+
+	return 0;
+}
+
+int at_ble_bond_test(const uint8_t *mac_addr)
+{
+	bt_addr_le_t addr;
+	struct bond_test_data test_data;
+
+	if (mac_addr == NULL) {
+		return -EINVAL;
+	}
+
+	/* Copy MAC address bytes (reverse order for bt_addr_le_t) */
+	for (int i = 0; i < 6; i++) {
+		addr.a.val[i] = mac_addr[5 - i];
+	}
+
+	/* Initialize test data */
+	test_data.target_addr = &addr;
+	test_data.found = false;
+
+	/* Check both address types (public and random) */
+	addr.type = BT_ADDR_LE_PUBLIC;
+	test_data.found = false;
+	bt_foreach_bond(BT_ID_DEFAULT, bond_test_callback, &test_data);
+	if (test_data.found) {
+		return 0; /* Found with public address type */
+	}
+
+	addr.type = BT_ADDR_LE_RANDOM;
+	test_data.found = false;
+	bt_foreach_bond(BT_ID_DEFAULT, bond_test_callback, &test_data);
+	return test_data.found ? 0 : -ENOENT;
+}
+

@@ -1,0 +1,684 @@
+/*
+ * Copyright (c) 2025 Erik Lins
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "at_settings.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+#include <zephyr/settings/settings.h>
+#include <zephyr/bluetooth/gap.h>
+#include <zephyr/bluetooth/hci_types.h>
+#include <zephyr/sys/util.h>
+
+/* Default values (Zephyr defaults) */
+#define AT_SETTINGS_DEFAULT_SCAN_INTERVAL BT_GAP_SCAN_FAST_INTERVAL
+#define AT_SETTINGS_DEFAULT_SCAN_WINDOW   BT_GAP_SCAN_FAST_WINDOW
+#define AT_SETTINGS_DEFAULT_SCAN_INTERVAL_CODED BT_GAP_SCAN_FAST_INTERVAL
+#define AT_SETTINGS_DEFAULT_SCAN_WINDOW_CODED   BT_GAP_SCAN_FAST_WINDOW
+/* TX power: nRF54L15 supports -20 to +8 dBm, default 0 dBm */
+#define AT_SETTINGS_DEFAULT_TX_POWER 0  /* 0 dBm */
+/* Slave latency: BLE connection latency (0 to 499 per Bluetooth spec) */
+#define AT_SETTINGS_DEFAULT_SLAVE_LATENCY 0  /* 0 (no latency) */
+/* Connection timeout: BLE connection creation timeout in seconds */
+/* Default matches CONFIG_BT_CREATE_CONN_TIMEOUT (30 seconds in prj.conf) */
+#define AT_SETTINGS_DEFAULT_CONN_TIMEOUT 30  /* 30 seconds */
+/* Supervision timeout: BLE connection supervision timeout (in units of 10ms) */
+/* Default matches BT_LE_CONN_PARAM_DEFAULT (4000ms = 400 in units of 10ms) */
+#define AT_SETTINGS_DEFAULT_SUP_TIMEOUT 400  /* 4000ms = 400 in units of 10ms */
+/* Connection interval: BLE connection interval (in units of 1.25ms) */
+/* Defaults match BT_GAP_INIT_CONN_INT_MIN and BT_GAP_INIT_CONN_INT_MAX */
+#define AT_SETTINGS_DEFAULT_CONN_INT_MIN BT_GAP_INIT_CONN_INT_MIN  /* 30ms = 24 in units of 1.25ms */
+#define AT_SETTINGS_DEFAULT_CONN_INT_MAX BT_GAP_INIT_CONN_INT_MAX  /* 50ms = 40 in units of 1.25ms */
+/* I/O capability default */
+#define AT_SETTINGS_DEFAULT_IOCAP "justworks"
+#define AT_SETTINGS_MAX_IOCAP_LEN 128
+
+/* Valid I/O capability values */
+static const char *const iocap_valid_values[] = {
+	"justworks",
+	"passkey_entry",
+	"passkey_display",
+	"passkey_compare",
+	"out-of-band",
+};
+#define IOCAP_VALID_VALUES_COUNT ARRAY_SIZE(iocap_valid_values)
+
+/* Min/max values for settings */
+/* BLE scan parameters are in units of 0.625ms */
+/* Minimum: 0x0004 (2.5ms), Maximum: 0x4000 (10.24s) per Bluetooth spec */
+#define AT_SETTINGS_MIN_SCAN_INTERVAL 0x0004  /* 2.5ms */
+#define AT_SETTINGS_MAX_SCAN_INTERVAL 0x4000  /* 10.24s */
+#define AT_SETTINGS_MIN_SCAN_WINDOW   0x0004  /* 2.5ms */
+#define AT_SETTINGS_MAX_SCAN_WINDOW   0x4000  /* 10.24s (but should be <= interval) */
+#define AT_SETTINGS_MIN_SCAN_INTERVAL_CODED 0x0004  /* 2.5ms */
+#define AT_SETTINGS_MAX_SCAN_INTERVAL_CODED 0x4000  /* 10.24s */
+#define AT_SETTINGS_MIN_SCAN_WINDOW_CODED   0x0004  /* 2.5ms */
+#define AT_SETTINGS_MAX_SCAN_WINDOW_CODED   0x4000  /* 10.24s (but should be <= interval) */
+/* TX power: nRF54L15 range is -20 to +8 dBm (signed int8_t) */
+/* Source: Nordic nRF54L15 datasheet - up to +8 dBm TX power */
+#define AT_SETTINGS_MIN_TX_POWER -20  /* -20 dBm */
+#define AT_SETTINGS_MAX_TX_POWER 8    /* +8 dBm */
+/* Slave latency: BLE connection latency range (0 to 499 per Bluetooth spec) */
+/* Source: BT_HCI_LE_PERIPHERAL_LATENCY_MAX = 0x01F3 = 499 */
+#define AT_SETTINGS_MIN_SLAVE_LATENCY 0    /* 0 (no latency) */
+#define AT_SETTINGS_MAX_SLAVE_LATENCY BT_HCI_LE_PERIPHERAL_LATENCY_MAX  /* 499 (max per Bluetooth spec) */
+/* Connection timeout: BLE connection creation timeout range (1 to 655 seconds per Zephyr Kconfig) */
+/* Source: CONFIG_BT_CREATE_CONN_TIMEOUT range 1-655 seconds */
+#define AT_SETTINGS_MIN_CONN_TIMEOUT 1     /* 1 second */
+#define AT_SETTINGS_MAX_CONN_TIMEOUT 655   /* 655 seconds (max per Zephyr Kconfig) */
+/* Supervision timeout: BLE connection supervision timeout range (100ms to 32000ms per Bluetooth spec) */
+/* Source: Bluetooth Core Specification, range 0x000A (100ms) to 0x0C80 (32000ms) in units of 10ms */
+#define AT_SETTINGS_MIN_SUP_TIMEOUT 10     /* 100ms = 10 in units of 10ms */
+#define AT_SETTINGS_MAX_SUP_TIMEOUT 3200   /* 32000ms = 3200 in units of 10ms */
+/* Connection interval: BLE connection interval range (7.5ms to 4000ms per Bluetooth spec) */
+/* Source: Bluetooth Core Specification, range 0x0006 (7.5ms) to 0x0C80 (4000ms) in units of 1.25ms */
+#define AT_SETTINGS_MIN_CONN_INT 0x0006    /* 7.5ms = 6 in units of 1.25ms */
+#define AT_SETTINGS_MAX_CONN_INT 0x0C80    /* 4000ms = 3200 in units of 1.25ms */
+
+/* Setting metadata structure */
+struct setting_metadata {
+	const char *name;
+	int32_t min_value;
+	int32_t max_value;
+	int32_t default_value;
+};
+
+/* Settings metadata table */
+static const struct setting_metadata settings_metadata[] = {
+	{
+		.name = "scan_interval",
+		.min_value = AT_SETTINGS_MIN_SCAN_INTERVAL,
+		.max_value = AT_SETTINGS_MAX_SCAN_INTERVAL,
+		.default_value = AT_SETTINGS_DEFAULT_SCAN_INTERVAL,
+	},
+	{
+		.name = "scan_window",
+		.min_value = AT_SETTINGS_MIN_SCAN_WINDOW,
+		.max_value = AT_SETTINGS_MAX_SCAN_WINDOW,
+		.default_value = AT_SETTINGS_DEFAULT_SCAN_WINDOW,
+	},
+	{
+		.name = "scan_interval_coded",
+		.min_value = AT_SETTINGS_MIN_SCAN_INTERVAL_CODED,
+		.max_value = AT_SETTINGS_MAX_SCAN_INTERVAL_CODED,
+		.default_value = AT_SETTINGS_DEFAULT_SCAN_INTERVAL_CODED,
+	},
+	{
+		.name = "scan_window_coded",
+		.min_value = AT_SETTINGS_MIN_SCAN_WINDOW_CODED,
+		.max_value = AT_SETTINGS_MAX_SCAN_WINDOW_CODED,
+		.default_value = AT_SETTINGS_DEFAULT_SCAN_WINDOW_CODED,
+	},
+	{
+		.name = "tx_power",
+		.min_value = AT_SETTINGS_MIN_TX_POWER,
+		.max_value = AT_SETTINGS_MAX_TX_POWER,
+		.default_value = AT_SETTINGS_DEFAULT_TX_POWER,
+	},
+	{
+		.name = "slave_latency",
+		.min_value = AT_SETTINGS_MIN_SLAVE_LATENCY,
+		.max_value = AT_SETTINGS_MAX_SLAVE_LATENCY,
+		.default_value = AT_SETTINGS_DEFAULT_SLAVE_LATENCY,
+	},
+	{
+		.name = "conn_timeout",
+		.min_value = AT_SETTINGS_MIN_CONN_TIMEOUT,
+		.max_value = AT_SETTINGS_MAX_CONN_TIMEOUT,
+		.default_value = AT_SETTINGS_DEFAULT_CONN_TIMEOUT,
+	},
+	{
+		.name = "sup_timeout",
+		.min_value = AT_SETTINGS_MIN_SUP_TIMEOUT,
+		.max_value = AT_SETTINGS_MAX_SUP_TIMEOUT,
+		.default_value = AT_SETTINGS_DEFAULT_SUP_TIMEOUT,
+	},
+	{
+		.name = "conn_int_min",
+		.min_value = AT_SETTINGS_MIN_CONN_INT,
+		.max_value = AT_SETTINGS_MAX_CONN_INT,
+		.default_value = AT_SETTINGS_DEFAULT_CONN_INT_MIN,
+	},
+	{
+		.name = "conn_int_max",
+		.min_value = AT_SETTINGS_MIN_CONN_INT,
+		.max_value = AT_SETTINGS_MAX_CONN_INT,
+		.default_value = AT_SETTINGS_DEFAULT_CONN_INT_MAX,
+	},
+};
+
+/* String settings metadata */
+struct string_setting_metadata {
+	const char *name;
+	const char *default_value;
+	size_t max_len;
+};
+
+static const struct string_setting_metadata string_settings_metadata[] = {
+	{
+		.name = "iocap",
+		.default_value = AT_SETTINGS_DEFAULT_IOCAP,
+		.max_len = AT_SETTINGS_MAX_IOCAP_LEN,
+	},
+	{
+		.name = "bondable",
+		.default_value = "y",
+		.max_len = 4, /* "yes" or "no" */
+	},
+};
+
+/* Helper function to find string setting metadata */
+static const struct string_setting_metadata *find_string_setting_metadata(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(string_settings_metadata); i++) {
+		if (strcmp(string_settings_metadata[i].name, name) == 0) {
+			return &string_settings_metadata[i];
+		}
+	}
+	return NULL;
+}
+
+/* Helper function to find setting metadata */
+static const struct setting_metadata *find_setting_metadata(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(settings_metadata); i++) {
+		if (strcmp(settings_metadata[i].name, name) == 0) {
+			return &settings_metadata[i];
+		}
+	}
+	return NULL;
+}
+
+/* Minimal settings handler - needed for settings_save_one to work */
+static int settings_handler_set(const char *name, size_t len,
+				settings_read_cb read_cb, void *cb_arg)
+{
+	/* We don't use this for loading (we use settings_load_one directly),
+	 * but we need to register a handler for the subtree */
+	ARG_UNUSED(name);
+	ARG_UNUSED(len);
+	ARG_UNUSED(read_cb);
+	ARG_UNUSED(cb_arg);
+	return -ENOENT;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(at_settings, "at", NULL,
+			       settings_handler_set, NULL, NULL);
+
+int at_settings_init(void)
+{
+	int err;
+
+	err = settings_subsys_init();
+	if (err) {
+		return err;
+	}
+
+	return 0;
+}
+
+int at_settings_set(const char *name, int32_t value)
+{
+	int err;
+	char full_name[32];
+	const struct setting_metadata *meta;
+
+	if (name == NULL) {
+		return -EINVAL;
+	}
+
+	/* Find setting metadata */
+	meta = find_setting_metadata(name);
+	if (meta == NULL) {
+		return -EINVAL;
+	}
+
+	/* Validate value against min/max */
+	if (value < meta->min_value || value > meta->max_value) {
+		return -ERANGE;
+	}
+
+	/* Additional validation: maintain relationship between scan_interval and scan_window */
+	if (strcmp(name, "scan_window") == 0) {
+		/* scan_window must not exceed scan_interval */
+		int32_t scan_interval;
+		if (at_settings_get("scan_interval", &scan_interval) == 0) {
+			if (value > scan_interval) {
+				return -ERANGE;
+			}
+		}
+	} else if (strcmp(name, "scan_interval") == 0) {
+		/* scan_interval must not be less than scan_window */
+		int32_t scan_window;
+		if (at_settings_get("scan_window", &scan_window) == 0) {
+			if (value < scan_window) {
+				return -ERANGE;
+			}
+		}
+	} else if (strcmp(name, "scan_window_coded") == 0) {
+		/* scan_window_coded must not exceed scan_interval_coded */
+		int32_t scan_interval_coded;
+		if (at_settings_get("scan_interval_coded", &scan_interval_coded) == 0) {
+			if (value > scan_interval_coded) {
+				return -ERANGE;
+			}
+		}
+	} else if (strcmp(name, "scan_interval_coded") == 0) {
+		/* scan_interval_coded must not be less than scan_window_coded */
+		int32_t scan_window_coded;
+		if (at_settings_get("scan_window_coded", &scan_window_coded) == 0) {
+			if (value < scan_window_coded) {
+				return -ERANGE;
+			}
+		}
+	} else if (strcmp(name, "conn_int_max") == 0) {
+		/* conn_int_max must not be less than conn_int_min */
+		int32_t conn_int_min;
+		if (at_settings_get("conn_int_min", &conn_int_min) == 0) {
+			if (value < conn_int_min) {
+				return -ERANGE;
+			}
+		}
+	} else if (strcmp(name, "conn_int_min") == 0) {
+		/* conn_int_min must not be greater than conn_int_max */
+		int32_t conn_int_max;
+		if (at_settings_get("conn_int_max", &conn_int_max) == 0) {
+			if (value > conn_int_max) {
+				return -ERANGE;
+			}
+		}
+	}
+
+	/* Build full name and save */
+	snprintf(full_name, sizeof(full_name), "at/%s", name);
+	err = settings_save_one(full_name, &value, sizeof(value));
+
+	/* settings_save_one returns:
+	 * - negative value on error (e.g., -ENOENT if no backend registered)
+	 * - 0 or positive value on success (positive = bytes written)
+	 */
+	if (err < 0) {
+		return err;
+	}
+
+	/* Success (0 or positive) */
+	return 0;
+}
+
+int at_settings_get(const char *name, int32_t *value)
+{
+	ssize_t len;
+	char full_name[32];
+	const struct setting_metadata *meta;
+
+	if (name == NULL || value == NULL) {
+		return -EINVAL;
+	}
+
+	/* Find setting metadata */
+	meta = find_setting_metadata(name);
+	if (meta == NULL) {
+		return -EINVAL;
+	}
+
+	/* Build full name and load from storage */
+	snprintf(full_name, sizeof(full_name), "at/%s", name);
+	len = settings_load_one(full_name, value, sizeof(*value));
+
+	if (len <= 0) {
+		/* Setting not found (len == 0) or error (len < 0), return default */
+		return at_settings_get_default(name, value);
+	}
+
+	if (len != sizeof(*value)) {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+int at_settings_get_default(const char *name, int32_t *value)
+{
+	const struct setting_metadata *meta;
+
+	if (name == NULL || value == NULL) {
+		return -EINVAL;
+	}
+
+	/* Find setting metadata */
+	meta = find_setting_metadata(name);
+	if (meta == NULL) {
+		return -EINVAL;
+	}
+
+	*value = meta->default_value;
+	return 0;
+}
+
+int at_settings_get_range(const char *name, int32_t *min, int32_t *max, int32_t *default_val)
+{
+	const struct setting_metadata *meta;
+
+	if (name == NULL || min == NULL || max == NULL || default_val == NULL) {
+		return -EINVAL;
+	}
+
+	/* Find setting metadata */
+	meta = find_setting_metadata(name);
+	if (meta == NULL) {
+		return -EINVAL;
+	}
+
+	*min = meta->min_value;
+	*max = meta->max_value;
+	*default_val = meta->default_value;
+	return 0;
+}
+
+int at_settings_restore(void)
+{
+	int err;
+
+	/* Restore all integer settings to their default values and save them */
+	for (size_t i = 0; i < ARRAY_SIZE(settings_metadata); i++) {
+		err = at_settings_set(settings_metadata[i].name,
+				      settings_metadata[i].default_value);
+		if (err < 0) {
+			return err;
+		}
+	}
+
+	/* Restore all string settings to their default values and save them */
+	for (size_t i = 0; i < ARRAY_SIZE(string_settings_metadata); i++) {
+		err = at_settings_set_string(string_settings_metadata[i].name,
+					     string_settings_metadata[i].default_value);
+		if (err < 0) {
+			return err;
+		}
+	}
+
+	return 0;
+}
+
+int at_settings_list_keys(char *buffer, size_t buffer_size)
+{
+	size_t pos = 0;
+	size_t int_count = ARRAY_SIZE(settings_metadata);
+	size_t string_count = ARRAY_SIZE(string_settings_metadata);
+
+	if (buffer == NULL || buffer_size == 0) {
+		return -EINVAL;
+	}
+
+	/* Start with empty buffer */
+	buffer[0] = '\0';
+
+	/* Add integer settings */
+	for (size_t i = 0; i < int_count; i++) {
+		const char *name = settings_metadata[i].name;
+		size_t name_len = strlen(name);
+
+		/* Check if we have space for this name plus comma/space (or just the name if last) */
+		size_t needed = name_len;
+		if (i < int_count - 1 || string_count > 0) {
+			needed += 2; /* ", " */
+		}
+
+		if (pos + needed >= buffer_size) {
+			/* Not enough space - truncate */
+			return -ENOSPC;
+		}
+
+		/* Add comma and space before each item except the first */
+		if (i > 0) {
+			buffer[pos++] = ',';
+			buffer[pos++] = ' ';
+		}
+
+		/* Copy the name */
+		memcpy(buffer + pos, name, name_len);
+		pos += name_len;
+	}
+
+	/* Add string settings */
+	for (size_t i = 0; i < string_count; i++) {
+		const char *name = string_settings_metadata[i].name;
+		size_t name_len = strlen(name);
+
+		/* Check if we have space for this name plus comma/space (or just the name if last) */
+		size_t needed = name_len;
+		if (i < string_count - 1) {
+			needed += 2; /* ", " */
+		}
+
+		if (pos + needed >= buffer_size) {
+			/* Not enough space - truncate */
+			return -ENOSPC;
+		}
+
+		/* Add comma and space before each item */
+		if (int_count > 0 || i > 0) {
+			buffer[pos++] = ',';
+			buffer[pos++] = ' ';
+		}
+
+		/* Copy the name */
+		memcpy(buffer + pos, name, name_len);
+		pos += name_len;
+	}
+
+	buffer[pos] = '\0';
+	return 0;
+}
+
+/* Validate bondable value - accepts y|Y|n|N */
+static int validate_bondable_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Case-insensitive check for valid values */
+	if (strcasecmp(value, "y") == 0 || strcasecmp(value, "n") == 0) {
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
+/* Validate iocap value - checks each pipe-separated token */
+static int validate_iocap_value(const char *value)
+{
+	const char *pos = value;
+	const char *token_start;
+	size_t token_len;
+	bool found_valid = false;
+
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Parse pipe-separated values */
+	while (*pos != '\0') {
+		/* Skip leading spaces */
+		while (*pos == ' ' || *pos == '\t') {
+			pos++;
+		}
+		if (*pos == '\0') {
+			break;
+		}
+
+		token_start = pos;
+
+		/* Find end of token (pipe, space, or end of string) */
+		while (*pos != '\0' && *pos != '|' && *pos != ' ' && *pos != '\t') {
+			pos++;
+		}
+
+		token_len = pos - token_start;
+		if (token_len == 0) {
+			/* Empty token */
+			return -EINVAL;
+		}
+
+		/* Check if this token matches any valid value */
+		found_valid = false;
+		for (size_t i = 0; i < IOCAP_VALID_VALUES_COUNT; i++) {
+			if (strncmp(token_start, iocap_valid_values[i], token_len) == 0 &&
+			    strlen(iocap_valid_values[i]) == token_len) {
+				found_valid = true;
+				break;
+			}
+		}
+
+		if (!found_valid) {
+			/* Invalid token found */
+			return -EINVAL;
+		}
+
+		/* Skip pipe separator if present */
+		if (*pos == '|') {
+			pos++;
+		}
+	}
+
+	return 0;
+}
+
+int at_settings_set_string(const char *name, const char *value)
+{
+	char full_name[64];
+	int err;
+	const struct string_setting_metadata *meta;
+
+	if (name == NULL || value == NULL) {
+		return -EINVAL;
+	}
+
+	/* Find string setting metadata */
+	meta = find_string_setting_metadata(name);
+	if (meta == NULL) {
+		return -EINVAL;
+	}
+
+	/* Validate length */
+	if (strlen(value) >= meta->max_len) {
+		return -ERANGE;
+	}
+
+	/* Validate value based on setting name */
+	if (strcmp(name, "iocap") == 0) {
+		err = validate_iocap_value(value);
+		if (err < 0) {
+			return err;
+		}
+	} else if (strcmp(name, "bondable") == 0) {
+		err = validate_bondable_value(value);
+		if (err < 0) {
+			return err;
+		}
+	}
+
+	/* Build full name and save */
+	snprintf(full_name, sizeof(full_name), "at/%s", name);
+	err = settings_save_one(full_name, value, strlen(value) + 1);
+
+	/* settings_save_one returns:
+	 * - negative value on error (e.g., -ENOENT if no backend registered)
+	 * - 0 or positive value on success (positive = bytes written)
+	 */
+	if (err < 0) {
+		return err;
+	}
+
+	/* Success (0 or positive) */
+	return 0;
+}
+
+int at_settings_get_string(const char *name, char *value, size_t value_size)
+{
+	char full_name[64];
+	ssize_t len;
+	const struct string_setting_metadata *meta;
+
+	if (name == NULL || value == NULL || value_size == 0) {
+		return -EINVAL;
+	}
+
+	/* Find string setting metadata */
+	meta = find_string_setting_metadata(name);
+	if (meta == NULL) {
+		return -EINVAL;
+	}
+
+	/* Build full name and load from storage */
+	snprintf(full_name, sizeof(full_name), "at/%s", name);
+	len = settings_load_one(full_name, value, value_size - 1);
+
+	if (len <= 0) {
+		/* Setting not found (len == 0) or error (len < 0), return default */
+		if (strlen(meta->default_value) >= value_size) {
+			return -ERANGE;
+		}
+		strncpy(value, meta->default_value, value_size - 1);
+		value[value_size - 1] = '\0';
+		return 0;
+	}
+
+	/* Ensure null termination */
+	value[len] = '\0';
+	return 0;
+}
+
+int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t buffer_size)
+{
+	if (name == NULL || buffer == NULL || buffer_size == 0) {
+		return -EINVAL;
+	}
+
+	/* Handle bondable allowed values */
+	if (strcmp(name, "bondable") == 0) {
+		/* Return allowed values for bondable */
+		if (buffer_size < 8) { /* "y|Y|n|N" */
+			return -ERANGE;
+		}
+		strncpy(buffer, "y|Y|n|N", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	/* Handle iocap allowed values */
+	if (strcmp(name, "iocap") == 0) {
+		size_t pos = 0;
+		for (size_t i = 0; i < IOCAP_VALID_VALUES_COUNT; i++) {
+			size_t val_len = strlen(iocap_valid_values[i]);
+			size_t needed = val_len;
+			if (i < IOCAP_VALID_VALUES_COUNT - 1) {
+				needed += 1; /* "|" separator */
+			}
+
+			if (pos + needed >= buffer_size) {
+				return -ENOSPC;
+			}
+
+			if (i > 0) {
+				buffer[pos++] = '|';
+			}
+
+			memcpy(buffer + pos, iocap_valid_values[i], val_len);
+			pos += val_len;
+		}
+		buffer[pos] = '\0';
+		return 0;
+	}
+
+	/* Unknown string setting */
+	return -EINVAL;
+}
+
