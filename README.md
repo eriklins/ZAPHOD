@@ -15,18 +15,18 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 #### Get System Information
 
-- `AT I <n>` or `ATI<n>` - Get information/configuration (parameter required)
-  - Basic app information (1-9):
-    - `1` - Returns identifier string
-    - `2` - Returns board identifier
-    - `3` - Returns application version information (major.minor format)
-    - `4` - Returns Zephyr kernel version
-  - BLE-related settings (10+):
-    - `10` - Returns BLE MAC address (XXXXXXXXXXXX format, no colons)
-    - `11` - Returns supported PHY bitmask (bit0=1M, bit1=2M, bit2=LE Coded)
-    - `12` - Returns maximum simultaneous connections (`CONFIG_BT_MAX_CONN`)
-    - `13` - Returns bonding database size (`CONFIG_BT_MAX_PAIRED`)
-    - `14` - Returns maximum MTU size that will be requested during MTU exchange (in bytes)
+- `AT I <name>` or `ATI<name>` - Get information/configuration (parameter required, case-insensitive)
+  - General information:
+    - `name` - Returns identifier string
+    - `board` - Returns board identifier
+    - `app_ver` - Returns application version (major.minor)
+    - `zep_ver` - Returns Zephyr kernel version
+  - BLE-related settings:
+    - `ble_mac` - Returns BLE MAC address (XXXXXXXXXXXX format, no colons)
+    - `phys` - Returns supported PHYs as pipe-separated list (e.g., `1mphy|2mphy|lecoded`)
+    - `max_conn` - Returns maximum simultaneous connections (`CONFIG_BT_MAX_CONN`)
+    - `max_paired` - Returns bonding database size (`CONFIG_BT_MAX_PAIRED`)
+    - `max_mtu` - Returns maximum MTU size that will be requested during MTU exchange (in bytes)
 
 #### Set Configration Parameters
 
@@ -125,9 +125,12 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - `id=<slot>` - Optional connection slot index; if omitted, the first active connection is disconnected
   - Returns `OK` if a disconnect was initiated, `ERROR` if the requested connection does not exist
   - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
+
+#### Connection Parameter Commands
+
 - `AT+REQMTU id=<slot>` - Request MTU exchange for an active BLE connection
   - `id=<slot>` - Connection slot index (mandatory)
-  - Requests MTU exchange using the stack's configured maximum MTU (see `AT I 14` to query the configured value)
+  - Requests MTU exchange using the stack's configured maximum MTU (see `AT I max_mtu` to query the configured value)
   - Returns `OK` immediately if the request was initiated, `ERROR` if the connection does not exist
   - MTU exchange is asynchronous; the actual negotiated MTU is the **minimum** of what both devices support
   - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
@@ -138,7 +141,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - `1mphy` - 1M PHY (1 Mbps data rate)
     - `2mphy` - 2M PHY (2 Mbps data rate, requires `CONFIG_BT_CTLR_PHY_2M`)
     - `lecoded` - LE Coded PHY (extended range with FEC, requires `CONFIG_BT_CTLR_PHY_CODED`)
-  - Only accepts PHYs that are supported by the hardware (check with `AT I 11` to see supported PHYs)
+  - Only accepts PHYs that are supported by the hardware (check with `AT I phys` to see supported PHYs)
   - Returns `OK` immediately if the request was initiated, `ERROR` if the connection doesn't exist, PHY is invalid, or PHY is not supported by hardware
   - PHY update is asynchronous; the actual negotiated PHY may differ if the peer doesn't support the requested PHY
   - When the update completes, a `PHY_CHANGED id=<slot>,tx_phy=<phy>,rx_phy=<phy>` event is sent with the negotiated PHY values (`1mphy`, `2mphy`, or `lecoded`)
@@ -325,8 +328,8 @@ This project implements an interrupt-driven AT command interface over UART, prov
 - Commands are case-insensitive (automatically converted to uppercase)
 - Spaces after "AT" are optional (e.g., `AT Z` and `ATZ` are equivalent)
 - Spaces after "AT" in extended commands are also optional (e.g., `AT+HELP` and `AT +HELP` are equivalent)
-- **A space is required between the command name and any parameters** (e.g., `ATI 1` is valid, but `ATI1` is not; `AT+LEFILTER rssi=50` is valid, but `AT+LEFILTERrssi=50` is not)
-- Commands that return data (e.g., `ATI <n>`) do not include an "OK" prefix
+- **A space is required between the command name and any parameters** (e.g., `ATI name` is valid, but `ATIname` is not; `AT+LEFILTER rssi=50` is valid, but `AT+LEFILTERrssi=50` is not)
+- Commands that return data (e.g., `ATI <name>`) do not include an "OK" prefix
   - During BLE scanning, advertisement data is output in real-time:
   - `fmt=short` (default) emits `ADV/SCN: MAC=<address> TYPE=<n> RSSI=<rssi> LEN=<len> [NAME="<name>"] [DATA=<ad_data>]`
   - `fmt=ext` extends the line with `DS=<status> C:<0/1> S:<0/1> D:<0/1> SR:<0/1> E:<0/1> PHY=<primary>/<secondary> INT=<n> SID=<id>`
@@ -341,31 +344,31 @@ This project implements an interrupt-driven AT command interface over UART, prov
 AT\r
 OK\r
 
-AT I 1\r
-ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices
+AT I name\r
+ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices\r
 
-AT I 2\r
+AT I board\r
 BL54L15_DVK\r
 
-AT I 3\r
+AT I app_ver\r
 1.0\r
 
-AT I 4\r
+AT I zep_ver\r
 4.3.99\r
 
-AT I 10\r
+AT I ble_mac\r
 XXXXXXXXXXXX\r
 
-AT I 11\r
-7\r
+AT I phys\r
+1mphy|2mphy|lecoded\r
 
-AT I 12\r
+AT I max_conn\r
 8\r
 
-AT I 13\r
+AT I max_paired\r
 16\r
 
-AT I 14\r
+AT I max_mtu\r
 517\r
 
 AT+LESCAN t=10\r
@@ -425,7 +428,7 @@ AT S scan_window=?\r
 AT S scan_window=60\r
 OK\r
 
-AT I 14\r
+AT I max_mtu\r
 517\r
 
 AT S iocap=?\r
@@ -480,7 +483,7 @@ OK\r
 Supported commands:\r
   AT\r
   AT Z\r
-  AT I <n>\r
+  AT I <name>\r
   AT+LESCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]\r
   AT+LESCANX\r
   AT+LEFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]\r
@@ -505,7 +508,7 @@ AT Z\r
 Note: Commands can be entered with or without spaces after "AT":
 - `ATZ` and `AT Z` are equivalent
 - `AT+HELP` and `AT +HELP` are equivalent
-- `ATI1` and `AT I 1` are equivalent
+- `ATIname` and `AT I name` are equivalent (case-insensitive)
 
 ## Hardware
 

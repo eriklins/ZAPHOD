@@ -117,8 +117,6 @@ static void at_process_command(const char *cmd)
 	/* Check for ATI command with parameter */
 	if (strncmp(normalized, "ATI", 3) == 0) {
 		const char *param_str = normalized + 3;
-		char *endptr;
-		long param;
 
 		/* Require space before parameters */
 		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
@@ -137,27 +135,53 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		/* Parse the integer parameter */
-		param = strtol(param_str, &endptr, 10);
+		/* Extract the parameter name (case-insensitive) */
+		const char *key_start = param_str;
+		const char *key_end = param_str;
 
-		/* Check if parsing was successful */
-		if (*endptr != '\0' && !isspace((unsigned char)*endptr)) {
+		/* Find the end of the key (whitespace or end of string) */
+		while (*key_end != '\0' && !isspace((unsigned char)*key_end)) {
+			key_end++;
+		}
+
+		/* Check if there's any trailing non-whitespace after the key */
+		const char *trailing = key_end;
+		while (*trailing == ' ' || *trailing == '\t') {
+			trailing++;
+		}
+		if (*trailing != '\0') {
 			at_uart_send_line("ERROR");
 			return;
 		}
 
-		/* Handle different parameter values */
-		if (param == 1) {
+		/* Extract key and convert to lowercase for comparison */
+		size_t key_len = key_end - key_start;
+		if (key_len == 0 || key_len >= 32) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		char key_buf[32];
+		memcpy(key_buf, key_start, key_len);
+		key_buf[key_len] = '\0';
+
+		/* Convert to lowercase for case-insensitive comparison */
+		for (size_t i = 0; i < key_len; i++) {
+			key_buf[i] = (char)tolower((unsigned char)key_buf[i]);
+		}
+
+		/* Handle different parameter keys (case-insensitive) */
+		if (strcmp(key_buf, "name") == 0) {
 			at_uart_send_line(APP_NAME);
 			return;
 		}
 
-		if (param == 2) {
+		if (strcmp(key_buf, "board") == 0) {
 			at_uart_send_line(CONFIG_BOARD);
 			return;
 		}
 
-		if (param == 3) {
+		if (strcmp(key_buf, "app_ver") == 0) {
 			char version_str[16];
 			snprintf(version_str, sizeof(version_str), "%d.%d",
 				 AT_CMD_VERSION_MAJOR, AT_CMD_VERSION_MINOR);
@@ -165,12 +189,12 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		if (param == 4) {
+		if (strcmp(key_buf, "zep_ver") == 0) {
 			at_uart_send_line(KERNEL_VERSION_STRING);
 			return;
 		}
 
-		if (param == 10) {
+		if (strcmp(key_buf, "ble_mac") == 0) {
 			char mac_str[13];
 			uint32_t addr0 = NRF_FICR->DEVICEADDR[0];
 			uint32_t addr1 = NRF_FICR->DEVICEADDR[1];
@@ -187,30 +211,52 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		if (param == 11) {
-			char phys_str[4];
-			uint8_t phys = at_get_supported_phys();
+		if (strcmp(key_buf, "phys") == 0) {
+			char phys_str[32];
+			uint8_t phys_mask = at_get_supported_phys();
+			size_t len = 0;
 
-			snprintf(phys_str, sizeof(phys_str), "%u", phys);
+			/* Build pipe-separated list of supported PHYs */
+			if (phys_mask & BIT(0)) {
+				len += snprintf(phys_str + len, sizeof(phys_str) - len, "1mphy");
+			}
+			if (phys_mask & BIT(1)) {
+				if (len > 0) {
+					len += snprintf(phys_str + len, sizeof(phys_str) - len, "|");
+				}
+				len += snprintf(phys_str + len, sizeof(phys_str) - len, "2mphy");
+			}
+			if (phys_mask & BIT(2)) {
+				if (len > 0) {
+					len += snprintf(phys_str + len, sizeof(phys_str) - len, "|");
+				}
+				len += snprintf(phys_str + len, sizeof(phys_str) - len, "lecoded");
+			}
+
+			/* If no PHYs are supported (shouldn't happen), return empty string */
+			if (len == 0) {
+				phys_str[0] = '\0';
+			}
+
 			at_uart_send_line(phys_str);
 			return;
 		}
 
-		if (param == 12) {
+		if (strcmp(key_buf, "max_conn") == 0) {
 			char max_conn_str[4];
 			snprintf(max_conn_str, sizeof(max_conn_str), "%d", CONFIG_BT_MAX_CONN);
 			at_uart_send_line(max_conn_str);
 			return;
 		}
 
-		if (param == 13) {
+		if (strcmp(key_buf, "max_paired") == 0) {
 			char max_paired_str[4];
 			snprintf(max_paired_str, sizeof(max_paired_str), "%d", CONFIG_BT_MAX_PAIRED);
 			at_uart_send_line(max_paired_str);
 			return;
 		}
 
-		if (param == 14) {
+		if (strcmp(key_buf, "max_mtu") == 0) {
 			char mtu_str[8];
 			/* Return the maximum MTU that will be requested during exchange */
 			/* This is MIN(BT_L2CAP_RX_MTU, BT_L2CAP_TX_MTU) */
@@ -224,7 +270,7 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		/* Unknown parameter value */
+		/* Unknown parameter key */
 		at_uart_send_line("ERROR");
 		return;
 	}
@@ -2801,7 +2847,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("Supported commands:");
 		at_uart_send_line("  AT");
 		at_uart_send_line("  AT Z");
-		at_uart_send_line("  AT I <n>");
+		at_uart_send_line("  AT I <name>");
 		at_uart_send_line("  AT S <name>=<value>");
 		at_uart_send_line("  AT S <name>=?");
 		at_uart_send_line("  AT S ?");
