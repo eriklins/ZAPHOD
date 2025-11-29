@@ -76,6 +76,9 @@ int at_ble_bond_delete(const uint8_t *mac_addr);
 int at_ble_bond_delete_all(void);
 int at_ble_bond_list(void);
 int at_ble_bond_test(const uint8_t *mac_addr);
+int at_ble_req_mtu(uint8_t slot_id);
+int at_ble_get_conn_param(uint8_t slot_id, const char *param_name, char *value_str, size_t value_str_len);
+int at_ble_req_phy(uint8_t slot_id, uint8_t phy);
 
 #endif /* AT_BLE_H__ */
 

@@ -23,21 +23,22 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/att.h>
+#include <zephyr/bluetooth/gap.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/sys/atomic.h>
 
 #define AT_BLE_SCAN_TIMEOUT_MS_PER_SEC 1000
 
 #ifndef AT_BLE_MAX_GATT_SERVICES
-#define AT_BLE_MAX_GATT_SERVICES 32
+#define AT_BLE_MAX_GATT_SERVICES 16
 #endif
 
 #ifndef AT_BLE_MAX_GATT_CHARACTERISTICS
-#define AT_BLE_MAX_GATT_CHARACTERISTICS 96
+#define AT_BLE_MAX_GATT_CHARACTERISTICS 48
 #endif
 
 #ifndef AT_BLE_MAX_GATT_DESCRIPTORS
-#define AT_BLE_MAX_GATT_DESCRIPTORS 96
+#define AT_BLE_MAX_GATT_DESCRIPTORS 48
 #endif
 
 #ifndef AT_BLE_MAX_SUBSCRIPTIONS
@@ -474,6 +475,10 @@ static void passkey_confirm(struct bt_conn *conn, unsigned int passkey);
 static void oob_data_request(struct bt_conn *conn, struct bt_conn_oob_info *info);
 static void pairing_complete(struct bt_conn *conn, bool bonded);
 static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason);
+static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn);
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *info);
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
 
 /* Authentication callbacks structure - built dynamically based on iocap setting */
 static struct bt_conn_auth_cb auth_cb;
@@ -669,9 +674,17 @@ int at_ble_init(void)
 	k_work_init(&gatt_notify_work, process_gatt_notify_work);
 	k_work_init(&bond_list_work, process_bond_list_work);
 	bt_le_scan_cb_register(&at_scan_callbacks);
+	/* Register GATT callbacks (registered via BT_GATT_CB_DEFINE) */
 	/* Register auth callbacks based on current iocap setting */
 	register_auth_callbacks();
 	bt_conn_auth_info_cb_register(&auth_info_callbacks);
+
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+	/* Set default PHY to "no preference" to prevent automatic PHY updates after connection */
+	/* This allows manual control via AT+REQPHY command */
+	bt_conn_le_set_default_phy(BT_GAP_LE_PHY_NONE, BT_GAP_LE_PHY_NONE);
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
+
 	scanning_active = false;
 
 	return 0;
@@ -890,9 +903,38 @@ struct conn_slot {
 	uint8_t pending_pairing_oob_remote[16];
 	bool pending_pairing_oob_local_set;
 	bool pending_pairing_oob_remote_set;
+	/* MTU exchange state */
+	struct bt_gatt_exchange_params exchange_params;
+	bool mtu_exchange_in_progress;
 };
 
 static struct conn_slot conn_slots[CONFIG_BT_MAX_CONN];
+
+
+
+/* MTU exchange callback */
+static void mtu_exchange_cb(struct bt_conn *conn, uint8_t err, struct bt_gatt_exchange_params *params)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	slot->mtu_exchange_in_progress = false;
+
+	/* If exchange succeeded, query the actual MTU and send notification */
+	if (err == 0) {
+		uint16_t mtu = bt_gatt_get_mtu(conn);
+		if (mtu > 0) {
+			char msg[64];
+			snprintf(msg, sizeof(msg), "MTU_CHANGED id=%u,mtu=%u", slot->id, mtu);
+			at_uart_send_line(msg);
+		}
+	}
+
+	ARG_UNUSED(params);
+}
 
 static void format_mac_string(const uint8_t *mac_addr, char *buf, size_t buf_len)
 {
@@ -960,6 +1002,8 @@ static void gatt_cache_clear(struct conn_slot *slot)
 	slot->pending_desc_char_index = 0;
 	memset(&slot->discover_params, 0, sizeof(slot->discover_params));
 	slot->read_in_progress = false;
+	slot->mtu_exchange_in_progress = false;
+	memset(&slot->exchange_params, 0, sizeof(slot->exchange_params));
 	slot->read_length = 0;
 	slot->read_fmt_ascii = false;
 	memset(&slot->read_params, 0, sizeof(slot->read_params));
@@ -1880,6 +1924,12 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		return;
 	}
 
+	/* Cancel any pending MTU exchange */
+	if (slot->mtu_exchange_in_progress) {
+		slot->mtu_exchange_in_progress = false;
+		memset(&slot->exchange_params, 0, sizeof(slot->exchange_params));
+	}
+
 	char msg[64];
 	snprintf(msg, sizeof(msg), "DISCONNECTED id=%u,reason=0x%02X", slot->id, reason);
 	at_uart_send_line(msg);
@@ -1890,6 +1940,38 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	conn_slot_reset(slot);
 }
+
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+/* Helper function to convert PHY value to text */
+static const char *phy_to_string(uint8_t phy)
+{
+	switch (phy) {
+	case BT_GAP_LE_PHY_1M:
+		return "1mphy";
+	case BT_GAP_LE_PHY_2M:
+		return "2mphy";
+	case BT_GAP_LE_PHY_CODED:
+		return "lecoded";
+	default:
+		return "unknown";
+	}
+}
+
+/* PHY updated callback */
+static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *info)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL) {
+		return;
+	}
+
+	char msg[80];
+	snprintf(msg, sizeof(msg), "PHY_CHANGED id=%u,tx_phy=%s,rx_phy=%s",
+		 slot->id, phy_to_string(info->tx_phy), phy_to_string(info->rx_phy));
+	at_uart_send_line(msg);
+}
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
 
 /* Security changed callback */
 static void security_changed(struct bt_conn *conn, bt_security_t level,
@@ -2117,6 +2199,9 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.security_changed = security_changed,
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+	.le_phy_updated = le_phy_updated,
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
 };
 
 int at_ble_disconnect(uint8_t slot_id)
@@ -2874,5 +2959,152 @@ int at_ble_bond_test(const uint8_t *mac_addr)
 	test_data.found = false;
 	bt_foreach_bond(BT_ID_DEFAULT, bond_test_callback, &test_data);
 	return test_data.found ? 0 : -ENOENT;
+}
+
+int at_ble_req_mtu(uint8_t slot_id)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+	/* Check if MTU exchange is already in progress */
+	if (slot->mtu_exchange_in_progress) {
+		return -EBUSY;
+	}
+
+	/* Request MTU exchange */
+	slot->exchange_params.func = mtu_exchange_cb;
+	slot->mtu_exchange_in_progress = true;
+	int ret = bt_gatt_exchange_mtu(slot->conn, &slot->exchange_params);
+	if (ret < 0) {
+		slot->mtu_exchange_in_progress = false;
+		return ret;
+	}
+
+	return 0;
+}
+
+int at_ble_get_conn_param(uint8_t slot_id, const char *param_name, char *value_str, size_t value_str_len)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL || slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+	struct bt_conn_info info;
+	int ret = bt_conn_get_info(slot->conn, &info);
+	if (ret < 0) {
+		return ret;
+	}
+
+	if (info.type != BT_CONN_TYPE_LE) {
+		return -EINVAL;
+	}
+
+	const struct bt_conn_le_info *le_info = &info.le;
+
+	/* Compare parameter name (case-insensitive) - aligned with ATS parameter names */
+	if (strcasecmp(param_name, "mtu_size") == 0) {
+		uint16_t mtu = bt_gatt_get_mtu(slot->conn);
+		snprintf(value_str, value_str_len, "%u", mtu);
+		return 0;
+	} else if (strcasecmp(param_name, "conn_int") == 0) {
+		snprintf(value_str, value_str_len, "%u", le_info->interval);
+		return 0;
+	} else if (strcasecmp(param_name, "slave_latency") == 0) {
+		snprintf(value_str, value_str_len, "%u", le_info->latency);
+		return 0;
+	} else if (strcasecmp(param_name, "sup_timeout") == 0) {
+		snprintf(value_str, value_str_len, "%u", le_info->timeout);
+		return 0;
+	}
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+	else if (strcasecmp(param_name, "phy_tx") == 0) {
+		if (le_info->phy != NULL) {
+			snprintf(value_str, value_str_len, "%s", phy_to_string(le_info->phy->tx_phy));
+			return 0;
+		}
+		return -ENODATA;
+	} else if (strcasecmp(param_name, "phy_rx") == 0) {
+		if (le_info->phy != NULL) {
+			snprintf(value_str, value_str_len, "%s", phy_to_string(le_info->phy->rx_phy));
+			return 0;
+		}
+		return -ENODATA;
+	}
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+	else if (strcasecmp(param_name, "data_len_tx") == 0) {
+		if (le_info->data_len != NULL) {
+			snprintf(value_str, value_str_len, "%u", le_info->data_len->tx_max_len);
+			return 0;
+		}
+		return -ENODATA;
+	} else if (strcasecmp(param_name, "data_len_rx") == 0) {
+		if (le_info->data_len != NULL) {
+			snprintf(value_str, value_str_len, "%u", le_info->data_len->rx_max_len);
+			return 0;
+		}
+		return -ENODATA;
+	}
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
+
+	return -EINVAL;
+}
+
+int at_ble_req_phy(uint8_t slot_id, uint8_t phy)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL || slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+#if !defined(CONFIG_BT_USER_PHY_UPDATE)
+	return -ENOTSUP;
+#else
+	/* Check if requested PHY is supported by hardware */
+	uint8_t supported_phys = at_get_supported_phys();
+	uint8_t phy_bit = 0;
+
+	switch (phy) {
+	case BT_GAP_LE_PHY_1M:
+		phy_bit = BIT(0);
+		break;
+	case BT_GAP_LE_PHY_2M:
+		phy_bit = BIT(1);
+		break;
+	case BT_GAP_LE_PHY_CODED:
+		phy_bit = BIT(2);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if ((supported_phys & phy_bit) == 0) {
+		return -ENOTSUP;
+	}
+
+	/* Request PHY update */
+	struct bt_conn_le_phy_param phy_param = {
+		.options = BT_CONN_LE_PHY_OPT_NONE,
+		.pref_tx_phy = phy,
+		.pref_rx_phy = phy,
+	};
+
+	int ret = bt_conn_le_phy_update(slot->conn, &phy_param);
+	if (ret < 0) {
+		return ret;
+	}
+
+	return 0;
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
 }
 

@@ -12,6 +12,9 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 - `AT` - Test command, returns `OK`
 - `AT Z` or `ATZ` - Software reset of the module
+
+#### Get System Information
+
 - `AT I <n>` or `ATI<n>` - Get information/configuration (parameter required)
   - Basic app information (1-9):
     - `1` - Returns identifier string
@@ -23,6 +26,10 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - `11` - Returns supported PHY bitmask (bit0=1M, bit1=2M, bit2=LE Coded)
     - `12` - Returns maximum simultaneous connections (`CONFIG_BT_MAX_CONN`)
     - `13` - Returns bonding database size (`CONFIG_BT_MAX_PAIRED`)
+    - `14` - Returns maximum MTU size that will be requested during MTU exchange (in bytes)
+
+#### Set Configration Parameters
+
 - `AT S <name>=<value>` or `ATS <name>=<value>` - Set configuration parameter (non-volatile storage)
   - `<name>` - Configuration parameter name (lowercase, e.g., `scan_interval`, `scan_window`)
   - `<value>` - Value to set
@@ -38,7 +45,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
 - `AT S ?` or `ATS ?` - List all available configuration parameter names
   - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
-  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap`
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable`
 - `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success
@@ -118,6 +125,43 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - `id=<slot>` - Optional connection slot index; if omitted, the first active connection is disconnected
   - Returns `OK` if a disconnect was initiated, `ERROR` if the requested connection does not exist
   - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
+- `AT+REQMTU id=<slot>` - Request MTU exchange for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - Requests MTU exchange using the stack's configured maximum MTU (see `AT I 14` to query the configured value)
+  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection does not exist
+  - MTU exchange is asynchronous; the actual negotiated MTU is the **minimum** of what both devices support
+  - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
+  - Example: `AT+REQMTU id=0` requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes
+- `AT+REQPHY id=<slot>,phy=<1mphy|2mphy|lecoded>` - Request PHY update for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `phy=<1mphy|2mphy|lecoded>` - PHY to request (mandatory)
+    - `1mphy` - 1M PHY (1 Mbps data rate)
+    - `2mphy` - 2M PHY (2 Mbps data rate, requires `CONFIG_BT_CTLR_PHY_2M`)
+    - `lecoded` - LE Coded PHY (extended range with FEC, requires `CONFIG_BT_CTLR_PHY_CODED`)
+  - Only accepts PHYs that are supported by the hardware (check with `AT I 11` to see supported PHYs)
+  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection doesn't exist, PHY is invalid, or PHY is not supported by hardware
+  - PHY update is asynchronous; the actual negotiated PHY may differ if the peer doesn't support the requested PHY
+  - When the update completes, a `PHY_CHANGED id=<slot>,tx_phy=<phy>,rx_phy=<phy>` event is sent with the negotiated PHY values (`1mphy`, `2mphy`, or `lecoded`)
+  - The actual PHY can also be queried using `AT+CONPARM id=<slot>,phy_tx` and `AT+CONPARM id=<slot>,phy_rx` after the update completes
+  - Example: `AT+REQPHY id=0,phy=2mphy` requests 2M PHY update; if the peer supports 2M, you'll receive `PHY_CHANGED id=0,tx_phy=2,rx_phy=2`
+- `AT+CONPARM id=<slot>,<param>` - Get actual connection parameter value for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `<param>` - Parameter name (mandatory, case-insensitive)
+  - Returns the actual negotiated/current value of the specified parameter (not the configured value)
+  - Available parameters (names aligned with ATS settings):
+    - `mtu_size` - Current MTU size (in bytes, default: 23 if not exchanged)
+    - `conn_int` - Connection interval (in units of 1.25ms)
+    - `slave_latency` - Slave latency (number of connection events that can be skipped)
+    - `sup_timeout` - Supervision timeout (in units of 10ms)
+    - `phy_tx` - TX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
+    - `phy_rx` - RX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
+    - `data_len_tx` - TX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
+    - `data_len_rx` - RX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
+  - Returns the parameter value as a string, or `ERROR` if the connection doesn't exist or the parameter is invalid/not available
+  - Example: `AT+CONPARM id=0,mtu_size` returns the current MTU (e.g., `65` or `517`)
+  - Example: `AT+CONPARM id=0,conn_int` returns the connection interval (e.g., `24` = 30ms)
+  - Example: `AT+CONPARM id=0,slave_latency` returns the slave latency (e.g., `0`)
+  - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
 
 #### Pairing Commands
 
@@ -249,6 +293,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 - `CONNECTED id=<slot>,mac=<addr>` - Sent when a connection attempt succeeds
 - `DISCONNECTED id=<slot>,reason=0x<reason>` - Sent when a connection is terminated
+- `MTU_CHANGED id=<slot>,mtu=<size>` - Sent when MTU exchange completes successfully, indicating the negotiated MTU size (the minimum of what both devices support)
 - `GATT id=<slot>,status=OK,services=<count>,chars=<count>,descs=<count>` (plus the printed GATT table hierarchy and an `ENDGATT` marker) - Sent when `AT+GATTQUERY` completes successfully
 - `GATT id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTQUERY` fails or is aborted
 - `GATTREAD id=<slot>,status=OK,data=<hex>|"<ascii>"` - Sent when `AT+GATTREAD` completes successfully, contains the read data as a hex string or ASCII string in double quotes (depending on `fmt` parameter)
@@ -317,6 +362,12 @@ AT I 11\r
 AT I 12\r
 8\r
 
+AT I 13\r
+16\r
+
+AT I 14\r
+517\r
+
 AT+LESCAN t=10\r
 OK\r
 ADV: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06] [03:10] [09:FF]\r
@@ -374,6 +425,9 @@ AT S scan_window=?\r
 AT S scan_window=60\r
 OK\r
 
+AT I 14\r
+517\r
+
 AT S iocap=?\r
 justworks\r
 
@@ -383,6 +437,9 @@ OK\r
 AT+LECON mac=00112233445566\r
 OK\r
 CONNECTED id=0,mac=00112233445566\r
+
+AT+REQMTU id=0\r
+OK\r
 
 AT+PAIR id=0\r
 OK\r
@@ -469,7 +526,7 @@ Note: Commands can be entered with or without spaces after "AT":
 ## Project Structure
 
 ```
-at-cmd/
+ZAPHOD/
 ├── boards/
 │   └── bl54l15_dvk_nrf54l15_cpuapp.overlay  # Devicetree overlay
 ├── src/
@@ -519,7 +576,7 @@ Key Kconfig options in `prj.conf`:
 ```bash
 cd /path/to/zephyrproject
 source .venv/bin/activate  # If using venv
-west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/at-cmd
+west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
 ```
 
 ### Flash

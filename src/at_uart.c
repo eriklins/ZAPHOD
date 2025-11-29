@@ -19,8 +19,8 @@
 #error "AT command UART alias (uart0) is not enabled in the devicetree"
 #endif
 
-#define AT_UART_RX_RING_SIZE 512
-#define AT_UART_LINE_BUFFER_SIZE 128
+#define AT_UART_RX_RING_SIZE 1536
+#define AT_UART_LINE_BUFFER_SIZE 1280
 
 static const struct device *const at_uart_dev = DEVICE_DT_GET(AT_UART_NODE);
 RING_BUF_DECLARE(at_uart_rx_ring, AT_UART_RX_RING_SIZE);

@@ -19,6 +19,7 @@
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/l2cap.h>
 #include <soc.h>
 
 #include "at_uart.h"
@@ -26,9 +27,8 @@
 #include "at_settings.h"
 
 #define APP_NAME "ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices"
-//#define "ZAPHOD — Zephyr AT Protocol for Hardware & Over-the-air Devices"
 
-#define AT_CMD_BUFFER_LEN 128
+#define AT_CMD_BUFFER_LEN 1280
 
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
@@ -207,6 +207,20 @@ static void at_process_command(const char *cmd)
 			char max_paired_str[4];
 			snprintf(max_paired_str, sizeof(max_paired_str), "%d", CONFIG_BT_MAX_PAIRED);
 			at_uart_send_line(max_paired_str);
+			return;
+		}
+
+		if (param == 14) {
+			char mtu_str[8];
+			/* Return the maximum MTU that will be requested during exchange */
+			/* This is MIN(BT_L2CAP_RX_MTU, BT_L2CAP_TX_MTU) */
+			uint16_t max_mtu = BT_L2CAP_TX_MTU;
+			uint16_t rx_mtu = BT_L2CAP_RX_MTU;
+			if (rx_mtu < max_mtu) {
+				max_mtu = rx_mtu;
+			}
+			snprintf(mtu_str, sizeof(mtu_str), "%u", max_mtu);
+			at_uart_send_line(mtu_str);
 			return;
 		}
 
@@ -957,6 +971,353 @@ static void at_process_command(const char *cmd)
 		}
 
 		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+REQMTU (request MTU exchange) */
+	if (strncmp(normalized, "AT+REQMTU", 9) == 0) {
+		const char *param_str = original_cmd;
+		bool has_id = false;
+		uint8_t slot_id = 0;
+
+		/* Skip "AT" */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "REQMTU", 6) == 0) {
+				param_str += 6;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse id= parameter (mandatory) */
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			if (strncasecmp_local(param_str, "id=", 3) == 0) {
+				char *endptr;
+				long value = strtol(param_str + 3, &endptr, 10);
+				if (endptr == param_str + 3 || value < 0 || value > 255) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				slot_id = (uint8_t)value;
+				param_str = endptr;
+				has_id = true;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == ',') {
+				param_str++;
+			} else if (*param_str != '\0') {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		if (!has_id) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		int ret = at_ble_req_mtu(slot_id);
+		if (ret < 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+REQPHY (request PHY update) */
+	if (strncmp(normalized, "AT+REQPHY", 9) == 0) {
+		const char *param_str = original_cmd;
+		bool has_id = false;
+		bool has_phy = false;
+		uint8_t slot_id = 0;
+		uint8_t phy_value = 0;
+
+		/* Skip "AT" */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "REQPHY", 6) == 0) {
+				param_str += 6;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse parameters: id=<n>,phy=<1mphy|2mphy|lecoded> */
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			if (strncasecmp_local(param_str, "id=", 3) == 0) {
+				char *endptr;
+				long value = strtol(param_str + 3, &endptr, 10);
+				if (endptr == param_str + 3 || value < 0 || value > 255) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				slot_id = (uint8_t)value;
+				param_str = endptr;
+				has_id = true;
+
+				/* Skip spaces after id value */
+				while (*param_str == ' ' || *param_str == '\t') {
+					param_str++;
+				}
+
+				/* Check for comma and parse phy parameter */
+				if (*param_str == ',') {
+					param_str++;
+					/* Skip spaces after comma */
+					while (*param_str == ' ' || *param_str == '\t') {
+						param_str++;
+					}
+					/* Parse phy= parameter */
+					if (strncasecmp_local(param_str, "phy=", 4) == 0) {
+						param_str += 4;
+
+						/* Find the end of the value (comma or whitespace) */
+						const char *value_start = param_str;
+						const char *value_end = param_str;
+
+						while (*value_end != '\0' && *value_end != ',' &&
+						       !isspace((unsigned char)*value_end)) {
+							value_end++;
+						}
+
+						/* Extract value */
+						size_t value_len = value_end - value_start;
+						if (value_len == 0 || value_len >= 16) {
+							at_uart_send_line("ERROR");
+							return;
+						}
+
+						char value_buf[16];
+						memcpy(value_buf, value_start, value_len);
+						value_buf[value_len] = '\0';
+
+						/* Convert to lowercase for comparison */
+						for (size_t i = 0; i < value_len; i++) {
+							value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+						}
+
+						if (strcmp(value_buf, "1mphy") == 0) {
+							phy_value = BT_GAP_LE_PHY_1M;
+							has_phy = true;
+						} else if (strcmp(value_buf, "2mphy") == 0) {
+							phy_value = BT_GAP_LE_PHY_2M;
+							has_phy = true;
+						} else if (strcmp(value_buf, "lecoded") == 0) {
+							phy_value = BT_GAP_LE_PHY_CODED;
+							has_phy = true;
+						} else {
+							at_uart_send_line("ERROR");
+							return;
+						}
+
+						param_str = value_end;
+					} else {
+						at_uart_send_line("ERROR");
+						return;
+					}
+					break;
+				} else if (*param_str != '\0') {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		if (!has_id || !has_phy) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		int ret = at_ble_req_phy(slot_id, phy_value);
+		if (ret < 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+CONPARM (get connection parameter) */
+	if (strncmp(normalized, "AT+CONPARM", 10) == 0) {
+		const char *param_str = original_cmd;
+		bool has_id = false;
+		bool has_param = false;
+		uint8_t slot_id = 0;
+		char param_name[32] = {0};
+
+		/* Skip "AT" */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "CONPARM", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse parameters: id=<n>,<param_name> */
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			if (strncasecmp_local(param_str, "id=", 3) == 0) {
+				char *endptr;
+				long value = strtol(param_str + 3, &endptr, 10);
+				if (endptr == param_str + 3 || value < 0 || value > 255) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				slot_id = (uint8_t)value;
+				param_str = endptr;
+				has_id = true;
+
+				/* Skip spaces after id value */
+				while (*param_str == ' ' || *param_str == '\t') {
+					param_str++;
+				}
+
+				/* Check for comma and parse parameter name */
+				if (*param_str == ',') {
+					param_str++;
+					/* Skip spaces after comma */
+					while (*param_str == ' ' || *param_str == '\t') {
+						param_str++;
+					}
+					/* Parse parameter name */
+					size_t name_len = 0;
+					while (*param_str != '\0' && *param_str != ',' && 
+					       *param_str != ' ' && *param_str != '\t' &&
+					       name_len < sizeof(param_name) - 1) {
+						param_name[name_len++] = *param_str++;
+					}
+					param_name[name_len] = '\0';
+					if (name_len > 0) {
+						has_param = true;
+					}
+					break;
+				} else if (*param_str != '\0') {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		if (!has_id || !has_param) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		char value_str[32];
+		int ret = at_ble_get_conn_param(slot_id, param_name, value_str, sizeof(value_str));
+		if (ret < 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line(value_str);
 		return;
 	}
 
@@ -2450,6 +2811,9 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+LEFILTERX");
 		at_uart_send_line("  AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
 		at_uart_send_line("  AT+LECONX [id=<n>]");
+		at_uart_send_line("  AT+REQMTU id=<n>");
+		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
+		at_uart_send_line("  AT+CONPARM id=<n>,<param>");
 		at_uart_send_line("  AT+PAIR id=<n>[,level=2|3|4]");
 		at_uart_send_line("  AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>");
 		at_uart_send_line("  AT+BONDTEST mac=<addr>");
@@ -2464,6 +2828,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("Asynchronous events:");
 		at_uart_send_line("  CONNECTED id=<n>,mac=<addr>");
 		at_uart_send_line("  DISCONNECTED id=<n>,reason=0x<rr>");
+		at_uart_send_line("  MTU_CHANGED id=<n>,mtu=<size>");
 		at_uart_send_line("  PAIRING_SECURITY_CHANGED id=<n>,mac=<addr>,level=<n>[,err=<n>]");
 		at_uart_send_line("  PAIRING_COMPLETE id=<n>,mac=<addr>,bonded=<yes|no>");
 		at_uart_send_line("  PAIRING_FAILED id=<n>,mac=<addr>,reason=<n>");
