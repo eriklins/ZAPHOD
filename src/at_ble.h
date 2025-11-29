@@ -54,6 +54,7 @@ int at_ble_filter_set_dups(bool show_dups);
 int at_ble_set_output_format(enum at_ble_output_format format);
 int at_ble_filter_clear_all(void);
 int at_ble_connect(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type);
+int at_ble_connect_vsp(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type);
 int at_ble_disconnect(uint8_t slot_id);
 int at_ble_gattquery(uint8_t slot_id);
 int at_ble_gattread(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16_t desc_idx,
@@ -64,6 +65,7 @@ int at_ble_gattwrite(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint1
 int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
 			 enum at_gatt_subscribe_type type, bool fmt_ascii);
 int at_ble_gattunsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx);
+bool at_ble_is_vsp_mode_active(void);
 int at_ble_pairing_start(uint8_t slot_id, bt_security_t level);
 int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int passkey,
 			   const uint8_t *oob_local, const uint8_t *oob_remote);

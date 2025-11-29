@@ -36,6 +36,12 @@ static void at_uart_process_work_handler(struct k_work *work)
 
 	ARG_UNUSED(work);
 
+	/* Check if VSP mode is active - if so, skip command parsing */
+	/* VSP mode will handle UART data via its own work queue handler */
+	if (at_uart_is_vsp_mode_active()) {
+		return;
+	}
+
 	/* Process all available characters in the ring buffer */
 	while (true) {
 		uint8_t ch;
@@ -187,5 +193,44 @@ int at_uart_send_line(const char *line)
 	uart_poll_out(at_uart_dev, '\r');
 
 	return 0;
+}
+
+int at_uart_send_bytes(const uint8_t *data, size_t len)
+{
+	if ((data == NULL) || !device_is_ready(at_uart_dev)) {
+		return -EINVAL;
+	}
+
+	for (size_t i = 0; i < len; i++) {
+		uart_poll_out(at_uart_dev, data[i]);
+	}
+
+	return 0;
+}
+
+bool at_uart_is_vsp_mode_active(void)
+{
+	/* Forward declaration - will be implemented in at_ble.c */
+	extern bool at_ble_is_vsp_mode_active(void);
+	return at_ble_is_vsp_mode_active();
+}
+
+size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len)
+{
+	if (buffer == NULL || max_len == 0) {
+		return 0;
+	}
+
+	size_t count = 0;
+	while (count < max_len) {
+		uint8_t ch;
+		uint32_t got = ring_buf_get(&at_uart_rx_ring, &ch, 1);
+		if (got == 0U) {
+			break;
+		}
+		buffer[count++] = ch;
+	}
+
+	return count;
 }
 

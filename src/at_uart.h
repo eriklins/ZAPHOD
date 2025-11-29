@@ -16,9 +16,15 @@ typedef void (*at_uart_line_callback_t)(const char *line, size_t len);
 int at_uart_init(void);
 int at_uart_register_callback(at_uart_line_callback_t callback);
 int at_uart_send_line(const char *line);
+int at_uart_send_bytes(const uint8_t *data, size_t len);
 
 /* Legacy polling API - kept for compatibility if needed */
 int at_uart_get_line(char *line, size_t max_len, k_timeout_t timeout);
+
+/* VSP mode support - check if any connection is in VSP mode */
+bool at_uart_is_vsp_mode_active(void);
+/* VSP mode support - get raw bytes from UART ring buffer */
+size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len);
 
 #endif /* AT_UART_H__ */
 

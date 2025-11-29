@@ -26,6 +26,9 @@
 #include <zephyr/bluetooth/gap.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/sys/ring_buffer.h>
 
 #define AT_BLE_SCAN_TIMEOUT_MS_PER_SEC 1000
 
@@ -187,6 +190,18 @@ struct bond_list_data {
 };
 
 static struct k_work bond_list_work;
+
+/* VSP auto-GATT query delayed work */
+static struct k_work_delayable vsp_gatt_query_work;
+static uint8_t vsp_gatt_query_slot_id;
+
+/* VSP service and characteristic check work */
+static struct k_work vsp_svc_check_work;
+static uint8_t vsp_svc_check_slot_id;
+
+/* VSP UART → RX characteristic forwarding work */
+static struct k_work_delayable vsp_uart_forward_work;
+
 static struct bond_list_data bond_list_result;
 
 /* Extract device name from advertisement data */
@@ -242,6 +257,15 @@ static void format_complete_ad_data(char *buf, size_t buf_len, const struct bt_d
 }
 
 /* Callback for scan timeout */
+/* VSP auto-GATT query handler - called after connection delay */
+static void vsp_gatt_query_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Trigger GATT query for the VSP connection */
+	at_ble_gattquery(vsp_gatt_query_slot_id);
+}
+
 static void scan_timeout_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -466,6 +490,7 @@ static void process_gatt_read_result_work(struct k_work *work);
 static void process_gatt_write_result_work(struct k_work *work);
 static void process_gatt_notify_work(struct k_work *work);
 static void process_bond_list_work(struct k_work *work);
+static void vsp_svc_check_handler(struct k_work *work);
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err);
 static void auth_cancel(struct bt_conn *conn);
 static void pairing_confirm(struct bt_conn *conn);
@@ -476,6 +501,13 @@ static void oob_data_request(struct bt_conn *conn, struct bt_conn_oob_info *info
 static void pairing_complete(struct bt_conn *conn, bool bonded);
 static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason);
 static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn);
+static struct conn_slot *conn_slot_find_active(uint8_t slot_id);
+static struct conn_slot *conn_slot_find_vsp_active(void);
+static struct at_ble_gatt_char *gatt_find_char(struct conn_slot *slot, uint16_t svc_idx,
+						uint16_t char_idx, uint16_t *global_index);
+static int at_ble_uuid_parse_hex(const char *hex_str, struct at_ble_uuid *uuid);
+static bool at_ble_uuid_equal(const struct at_ble_uuid *uuid1, const struct at_ble_uuid *uuid2);
+static void vsp_uart_forward_handler(struct k_work *work);
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
 static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *info);
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
@@ -673,6 +705,9 @@ int at_ble_init(void)
 	k_work_init(&gatt_write_result_work, process_gatt_write_result_work);
 	k_work_init(&gatt_notify_work, process_gatt_notify_work);
 	k_work_init(&bond_list_work, process_bond_list_work);
+	k_work_init_delayable(&vsp_gatt_query_work, vsp_gatt_query_handler);
+	k_work_init(&vsp_svc_check_work, vsp_svc_check_handler);
+	k_work_init_delayable(&vsp_uart_forward_work, vsp_uart_forward_handler);
 	bt_le_scan_cb_register(&at_scan_callbacks);
 	/* Register GATT callbacks (registered via BT_GATT_CB_DEFINE) */
 	/* Register auth callbacks based on current iocap setting */
@@ -864,6 +899,11 @@ struct conn_slot {
 	uint16_t handle;
 	bool pending;
 	bool in_use;
+	bool is_vsp; /* VSP connection - auto-request MTU on connect */
+	bool vsp_mode_active; /* VSP transparent mode active - UART↔BLE forwarding */
+	uint16_t vsp_svc_idx; /* VSP service index when mode is active */
+	uint16_t vsp_tx_char_idx; /* VSP TX characteristic index when mode is active */
+	uint16_t vsp_rx_char_idx; /* VSP RX characteristic index when mode is active */
 	uint8_t id;
 	/* GATT cache */
 	struct at_ble_gatt_service services[AT_BLE_MAX_GATT_SERVICES];
@@ -924,7 +964,8 @@ static void mtu_exchange_cb(struct bt_conn *conn, uint8_t err, struct bt_gatt_ex
 	slot->mtu_exchange_in_progress = false;
 
 	/* If exchange succeeded, query the actual MTU and send notification */
-	if (err == 0) {
+	/* Suppress MTU_CHANGED output for VSP connections (only show errors) */
+	if (err == 0 && !slot->is_vsp) {
 		uint16_t mtu = bt_gatt_get_mtu(conn);
 		if (mtu > 0) {
 			char msg[64];
@@ -969,6 +1010,374 @@ static void at_ble_uuid_copy(struct at_ble_uuid *dst, const struct bt_uuid *src)
 static bool at_ble_uuid_is_16(const struct at_ble_uuid *uuid, uint16_t value)
 {
 	return (uuid != NULL && uuid->type == AT_BLE_UUID_TYPE_16 && uuid->u16 == value);
+}
+
+/* Parse a 32-character hex UUID string into at_ble_uuid structure */
+static int at_ble_uuid_parse_hex(const char *hex_str, struct at_ble_uuid *uuid)
+{
+	if (hex_str == NULL || uuid == NULL) {
+		return -EINVAL;
+	}
+
+	size_t len = strlen(hex_str);
+	if (len != 32) {
+		return -EINVAL;
+	}
+
+	/* Parse 32 hex characters (16 bytes) for 128-bit UUID */
+	/* UUID bytes are stored to match at_ble_uuid_to_string format */
+	/* at_ble_uuid_to_string prints from index 15 (MSB) to index 0 (LSB) */
+	/* So first hex pair goes to index 15, last hex pair goes to index 0 */
+	uuid->type = AT_BLE_UUID_TYPE_128;
+	for (int i = 0; i < 16; i++) {
+		char hex_byte[3] = {hex_str[i * 2], hex_str[i * 2 + 1], '\0'};
+		char *endptr;
+		unsigned long value = strtoul(hex_byte, &endptr, 16);
+
+		if (endptr != hex_byte + 2 || value > 255) {
+			return -EINVAL;
+		}
+
+		/* First hex pair (MSB) goes to index 15, last hex pair (LSB) goes to index 0 */
+		uuid->u128[15 - i] = (uint8_t)value;
+	}
+
+	return 0;
+}
+
+/* Compare two UUIDs for equality */
+static bool at_ble_uuid_equal(const struct at_ble_uuid *uuid1, const struct at_ble_uuid *uuid2)
+{
+	if (uuid1 == NULL || uuid2 == NULL) {
+		return false;
+	}
+
+	if (uuid1->type != uuid2->type) {
+		return false;
+	}
+
+	if (uuid1->type == AT_BLE_UUID_TYPE_16) {
+		return uuid1->u16 == uuid2->u16;
+	} else if (uuid1->type == AT_BLE_UUID_TYPE_128) {
+		return memcmp(uuid1->u128, uuid2->u128, 16) == 0;
+	}
+
+	return false;
+}
+
+/* VSP service UUID check handler - called after GATT discovery completes */
+static void vsp_svc_check_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct conn_slot *slot = conn_slot_find_active(vsp_svc_check_slot_id);
+	if (slot == NULL || !slot->is_vsp) {
+		return;
+	}
+
+	char vsp_svc_uuid_str[33];
+	int ret = at_settings_get_string("vsp_svc_uuid", vsp_svc_uuid_str, sizeof(vsp_svc_uuid_str));
+
+	if (ret == 0) {
+		/* Strip whitespace and non-hex characters from the UUID string */
+		/* This handles newlines, spaces, null terminators, etc. */
+		char *p = vsp_svc_uuid_str;
+		char *q = vsp_svc_uuid_str;
+		while (*p != '\0') {
+			char c = *p;
+			if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				*q++ = c;
+			}
+			p++;
+		}
+		*q = '\0';
+		
+		/* Also ensure we don't have any trailing garbage beyond the null terminator */
+		/* by explicitly limiting to 32 characters */
+		if (strlen(vsp_svc_uuid_str) > 32) {
+			vsp_svc_uuid_str[32] = '\0';
+		}
+
+		size_t uuid_len = strlen(vsp_svc_uuid_str);
+		if (uuid_len == 32) {
+			struct at_ble_uuid vsp_svc_uuid;
+			ret = at_ble_uuid_parse_hex(vsp_svc_uuid_str, &vsp_svc_uuid);
+
+			if (ret == 0) {
+				/* Search for the VSP service UUID in discovered services */
+				bool found = false;
+				uint16_t found_svc_idx = 0;
+				for (uint16_t i = 0; i < slot->service_count; i++) {
+					if (at_ble_uuid_equal(&slot->services[i].uuid, &vsp_svc_uuid)) {
+						found = true;
+						found_svc_idx = i;
+						break;
+					}
+				}
+
+				if (found) {
+					/* Check for VSP TX and RX characteristics within the found service */
+					/* Read and parse TX UUID */
+					char vsp_tx_uuid_str[33];
+					bool tx_found = false;
+					uint16_t tx_char_idx = 0;
+					ret = at_settings_get_string("vsp_tx_uuid", vsp_tx_uuid_str, sizeof(vsp_tx_uuid_str));
+					if (ret == 0) {
+						/* Strip whitespace and non-hex characters */
+						char *p = vsp_tx_uuid_str;
+						char *q = vsp_tx_uuid_str;
+						while (*p != '\0') {
+							char c = *p;
+							if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+								*q++ = c;
+							}
+							p++;
+						}
+						*q = '\0';
+						if (strlen(vsp_tx_uuid_str) > 32) {
+							vsp_tx_uuid_str[32] = '\0';
+						}
+
+						size_t tx_uuid_len = strlen(vsp_tx_uuid_str);
+						if (tx_uuid_len == 32) {
+							struct at_ble_uuid vsp_tx_uuid;
+							ret = at_ble_uuid_parse_hex(vsp_tx_uuid_str, &vsp_tx_uuid);
+							if (ret == 0) {
+								/* Search for TX characteristic in the VSP service */
+								uint16_t char_local_idx = 0;
+								for (uint16_t i = 0; i < slot->char_count; i++) {
+									struct at_ble_gatt_char *ch = &slot->characteristics[i];
+									if (ch->service_index == found_svc_idx) {
+										if (at_ble_uuid_equal(&ch->uuid, &vsp_tx_uuid)) {
+											tx_found = true;
+											tx_char_idx = char_local_idx;
+											break;
+										}
+										char_local_idx++;
+									}
+								}
+
+								if (!tx_found) {
+									char msg[128];
+									snprintf(msg, sizeof(msg),
+										 "VSP_TX_NOT_FOUND id=%u,expected_uuid=%s",
+										 slot->id, vsp_tx_uuid_str);
+									at_uart_send_line(msg);
+								}
+							} else {
+								char msg[160];
+								snprintf(msg, sizeof(msg),
+									 "VSP_TX_CHECK_ERROR id=%u,err=uuid_parse_failed,uuid=%s",
+									 slot->id, vsp_tx_uuid_str);
+								at_uart_send_line(msg);
+							}
+						} else {
+							char msg[160];
+							snprintf(msg, sizeof(msg),
+								 "VSP_TX_CHECK_ERROR id=%u,err=invalid_uuid_length,len=%zu,uuid=%s",
+								 slot->id, tx_uuid_len, vsp_tx_uuid_str);
+							at_uart_send_line(msg);
+						}
+					} else {
+						char msg[128];
+						snprintf(msg, sizeof(msg),
+							 "VSP_TX_CHECK_ERROR id=%u,err=settings_read_failed", slot->id);
+						at_uart_send_line(msg);
+					}
+
+					/* Read and parse RX UUID */
+					char vsp_rx_uuid_str[33];
+					bool rx_found = false;
+					uint16_t rx_char_idx = 0;
+					ret = at_settings_get_string("vsp_rx_uuid", vsp_rx_uuid_str, sizeof(vsp_rx_uuid_str));
+					if (ret == 0) {
+						/* Strip whitespace and non-hex characters */
+						char *p = vsp_rx_uuid_str;
+						char *q = vsp_rx_uuid_str;
+						while (*p != '\0') {
+							char c = *p;
+							if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+								*q++ = c;
+							}
+							p++;
+						}
+						*q = '\0';
+						if (strlen(vsp_rx_uuid_str) > 32) {
+							vsp_rx_uuid_str[32] = '\0';
+						}
+
+						size_t rx_uuid_len = strlen(vsp_rx_uuid_str);
+						if (rx_uuid_len == 32) {
+							struct at_ble_uuid vsp_rx_uuid;
+							ret = at_ble_uuid_parse_hex(vsp_rx_uuid_str, &vsp_rx_uuid);
+							if (ret == 0) {
+								/* Search for RX characteristic in the VSP service */
+								uint16_t char_local_idx = 0;
+								for (uint16_t i = 0; i < slot->char_count; i++) {
+									struct at_ble_gatt_char *ch = &slot->characteristics[i];
+									if (ch->service_index == found_svc_idx) {
+										if (at_ble_uuid_equal(&ch->uuid, &vsp_rx_uuid)) {
+											rx_found = true;
+											rx_char_idx = char_local_idx;
+											break;
+										}
+										char_local_idx++;
+									}
+								}
+
+								if (!rx_found) {
+									char msg[128];
+									snprintf(msg, sizeof(msg),
+										 "VSP_RX_NOT_FOUND id=%u,expected_uuid=%s",
+										 slot->id, vsp_rx_uuid_str);
+									at_uart_send_line(msg);
+								}
+							} else {
+								char msg[160];
+								snprintf(msg, sizeof(msg),
+									 "VSP_RX_CHECK_ERROR id=%u,err=uuid_parse_failed,uuid=%s",
+									 slot->id, vsp_rx_uuid_str);
+								at_uart_send_line(msg);
+							}
+						} else {
+							char msg[160];
+							snprintf(msg, sizeof(msg),
+								 "VSP_RX_CHECK_ERROR id=%u,err=invalid_uuid_length,len=%zu,uuid=%s",
+								 slot->id, rx_uuid_len, vsp_rx_uuid_str);
+							at_uart_send_line(msg);
+						}
+					} else {
+						char msg[128];
+						snprintf(msg, sizeof(msg),
+							 "VSP_RX_CHECK_ERROR id=%u,err=settings_read_failed", slot->id);
+						at_uart_send_line(msg);
+					}
+
+					/* Activate VSP mode only if all checks passed */
+					if (tx_found && rx_found) {
+						/* Store VSP characteristic indices */
+						slot->vsp_svc_idx = found_svc_idx;
+						slot->vsp_tx_char_idx = tx_char_idx;
+						slot->vsp_rx_char_idx = rx_char_idx;
+
+						/* Subscribe to TX characteristic for notifications/indications */
+						/* Prefer indications if available, otherwise notifications */
+						struct at_ble_gatt_char *tx_ch = gatt_find_char(slot, found_svc_idx, tx_char_idx, NULL);
+						enum at_gatt_subscribe_type sub_type = AT_GATT_SUBSCRIBE_TYPE_NOTIFY;
+						if (tx_ch != NULL) {
+							if (tx_ch->properties & BT_GATT_CHRC_INDICATE) {
+								sub_type = AT_GATT_SUBSCRIBE_TYPE_INDICATE;
+							} else if (tx_ch->properties & BT_GATT_CHRC_NOTIFY) {
+								sub_type = AT_GATT_SUBSCRIBE_TYPE_NOTIFY;
+							} else {
+								/* TX characteristic doesn't support notify/indicate */
+								char msg[128];
+								snprintf(msg, sizeof(msg),
+									 "VSP_MODE_ERROR id=%u,err=tx_char_no_notify", slot->id);
+								at_uart_send_line(msg);
+								return;
+							}
+						}
+
+						int sub_err = at_ble_gattsubscribe(slot->id, found_svc_idx, tx_char_idx,
+											sub_type, false);
+						if (sub_err == 0) {
+							/* Subscription successful - activate VSP mode */
+							slot->vsp_mode_active = true;
+							char msg[128];
+							snprintf(msg, sizeof(msg),
+								 "VSP_MODE_ACTIVE id=%u", slot->id);
+							at_uart_send_line(msg);
+							/* Start UART → RX forwarding */
+							k_work_schedule(&vsp_uart_forward_work, K_MSEC(10));
+						} else {
+							/* Subscription failed */
+							char msg[128];
+							snprintf(msg, sizeof(msg),
+								 "VSP_MODE_ERROR id=%u,err=subscribe_failed,err_code=%d",
+								 slot->id, sub_err);
+							at_uart_send_line(msg);
+						}
+					}
+				} else {
+					char msg[128];
+					snprintf(msg, sizeof(msg),
+						 "VSP_SVC_NOT_FOUND id=%u,expected_uuid=%s", slot->id, vsp_svc_uuid_str);
+					at_uart_send_line(msg);
+				}
+			} else {
+				/* UUID parsing failed */
+				char msg[160];
+				snprintf(msg, sizeof(msg),
+					 "VSP_SVC_CHECK_ERROR id=%u,err=uuid_parse_failed,uuid=%s",
+					 slot->id, vsp_svc_uuid_str);
+				at_uart_send_line(msg);
+			}
+		} else {
+			/* Invalid UUID length */
+			char msg[160];
+			snprintf(msg, sizeof(msg),
+				 "VSP_SVC_CHECK_ERROR id=%u,err=invalid_uuid_length,len=%zu,uuid=%s",
+				 slot->id, uuid_len, vsp_svc_uuid_str);
+			at_uart_send_line(msg);
+		}
+	} else {
+		/* Failed to read setting */
+		char msg[128];
+		snprintf(msg, sizeof(msg),
+			 "VSP_SVC_CHECK_ERROR id=%u,err=settings_read_failed", slot->id);
+		at_uart_send_line(msg);
+	}
+}
+
+/* VSP UART → RX characteristic forwarding handler */
+static void vsp_uart_forward_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct conn_slot *slot = conn_slot_find_vsp_active();
+	if (slot == NULL) {
+		return;
+	}
+
+	uint8_t uart_buffer[512]; /* Buffer for UART data */
+	size_t uart_len = at_uart_get_raw_bytes(uart_buffer, sizeof(uart_buffer));
+
+	/* Limit to MTU size */
+	uint16_t mtu = bt_gatt_get_mtu(slot->conn);
+	if (mtu == 0) {
+		mtu = 23; /* Default ATT MTU */
+	}
+	/* Account for ATT header (3 bytes) */
+	if (mtu > 3) {
+		mtu -= 3;
+	}
+	if (uart_len > mtu) {
+		uart_len = mtu;
+	}
+
+	/* If we have data, write it to RX characteristic */
+	if (uart_len > 0 && !slot->write_in_progress) {
+		/* Use write without response if available (faster for transparent mode) */
+		struct at_ble_gatt_char *rx_ch = gatt_find_char(slot, slot->vsp_svc_idx,
+								 slot->vsp_rx_char_idx, NULL);
+		enum at_gatt_write_mode write_mode = AT_GATT_WRITE_MODE_AUTO;
+		if (rx_ch != NULL && (rx_ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP)) {
+			write_mode = AT_GATT_WRITE_MODE_COMMAND;
+		}
+
+		int err = at_ble_gattwrite(slot->id, slot->vsp_svc_idx, slot->vsp_rx_char_idx,
+					   0, false, uart_buffer, (uint16_t)uart_len, write_mode);
+		if (err != 0) {
+			/* Write failed - silently drop in VSP mode to maintain transparency */
+			/* Could optionally exit VSP mode on persistent errors */
+		}
+	}
+
+	/* Schedule next check if VSP mode is still active */
+	if (slot->vsp_mode_active) {
+		k_work_schedule(&vsp_uart_forward_work, K_MSEC(10));
+	}
 }
 
 static void at_ble_uuid_to_string(const struct at_ble_uuid *uuid, char *buf, size_t buf_len)
@@ -1188,6 +1597,11 @@ static void conn_slot_reset(struct conn_slot *slot)
 	slot->handle = AT_BLE_INVALID_HANDLE;
 	slot->pending = false;
 	slot->in_use = false;
+	slot->is_vsp = false;
+	slot->vsp_mode_active = false;
+	slot->vsp_svc_idx = 0;
+	slot->vsp_tx_char_idx = 0;
+	slot->vsp_rx_char_idx = 0;
 	slot->pending_pairing_method = AT_PAIRING_METHOD_NONE;
 	slot->pending_pairing_passkey = 0;
 	slot->pending_pairing_oob_local_set = false;
@@ -1207,6 +1621,11 @@ static struct conn_slot *conn_slot_alloc(uint8_t *out_id)
 			conn_slots[i].handle = AT_BLE_INVALID_HANDLE;
 			conn_slots[i].conn = NULL;
 			conn_slots[i].in_use = false;
+			conn_slots[i].is_vsp = false;
+			conn_slots[i].vsp_mode_active = false;
+			conn_slots[i].vsp_svc_idx = 0;
+			conn_slots[i].vsp_tx_char_idx = 0;
+			conn_slots[i].vsp_rx_char_idx = 0;
 			if (out_id) {
 				*out_id = i;
 			}
@@ -1225,6 +1644,12 @@ static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn)
 	}
 
 	return NULL;
+}
+
+/* Check if any connection is in VSP mode */
+bool at_ble_is_vsp_mode_active(void)
+{
+	return (conn_slot_find_vsp_active() != NULL);
 }
 
 /* GATT read callback */
@@ -1300,6 +1725,14 @@ static uint8_t gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_subscribe_par
 		return BT_GATT_ITER_STOP;
 	}
 
+	/* Check if this is a VSP TX notification and VSP mode is active */
+	if (slot->vsp_mode_active && sub->svc_idx == slot->vsp_svc_idx &&
+	    sub->char_idx == slot->vsp_tx_char_idx && data != NULL && length > 0) {
+		/* Forward raw bytes directly to UART (transparent mode) */
+		at_uart_send_bytes((const uint8_t *)data, length);
+		return BT_GATT_ITER_CONTINUE;
+	}
+
 	if (data == NULL) {
 		struct gatt_notify_msg msg = {
 			.slot_id = slot->id,
@@ -1355,10 +1788,13 @@ static void gatt_subscribe_status_cb(struct bt_conn *conn, uint8_t err,
 	struct at_gatt_subscription *sub =
 		CONTAINER_OF(params, struct at_gatt_subscription, params);
 
-	char msg[96];
-	snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ERROR,err=%u", slot->id,
-		 sub->svc_idx, sub->char_idx, err);
-	at_uart_send_line(msg);
+	/* Suppress GATTSUB messages in VSP mode */
+	if (!slot->is_vsp) {
+		char msg[96];
+		snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ERROR,err=%u", slot->id,
+			 sub->svc_idx, sub->char_idx, err);
+		at_uart_send_line(msg);
+	}
 
 	sub->in_use = false;
 }
@@ -1471,18 +1907,21 @@ static void process_gatt_write_result_work(struct k_work *work)
 		return;
 	}
 
-	if (gatt_write_result.err != 0) {
-		/* Write failed */
-		char msg[96];
-		snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=ERROR,err=%u",
-			 gatt_write_result.slot_id, gatt_write_result.err);
-		at_uart_send_line(msg);
-	} else {
-		/* Write succeeded */
-		char msg[96];
-		snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=OK",
-			 gatt_write_result.slot_id);
-		at_uart_send_line(msg);
+	/* Suppress GATTWRITE messages in VSP mode (transparent mode) */
+	if (!slot->vsp_mode_active) {
+		if (gatt_write_result.err != 0) {
+			/* Write failed */
+			char msg[96];
+			snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=ERROR,err=%u",
+				 gatt_write_result.slot_id, gatt_write_result.err);
+			at_uart_send_line(msg);
+		} else {
+			/* Write succeeded */
+			char msg[96];
+			snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=OK",
+				 gatt_write_result.slot_id);
+			at_uart_send_line(msg);
+		}
 	}
 
 	slot->write_in_progress = false;
@@ -1496,10 +1935,31 @@ static void process_gatt_notify_work(struct k_work *work)
 
 	while (k_msgq_get(&gatt_notify_msgq, &msg, K_NO_WAIT) == 0) {
 		if (msg.removed) {
-			char line[96];
-			snprintf(line, sizeof(line), "GATTN id=%u,svc=%u,char=%u,status=UNSUB",
-				 msg.slot_id, msg.svc_idx, msg.char_idx);
-			at_uart_send_line(line);
+			struct conn_slot *slot = conn_slot_find_active(msg.slot_id);
+			/* If VSP mode was active and subscription was removed, exit VSP mode */
+			if (slot != NULL && slot->vsp_mode_active &&
+			    msg.svc_idx == slot->vsp_svc_idx &&
+			    msg.char_idx == slot->vsp_tx_char_idx) {
+				slot->vsp_mode_active = false;
+				char line[96];
+				snprintf(line, sizeof(line), "VSP_MODE_INACTIVE id=%u,reason=unsubscribed",
+					 msg.slot_id);
+				at_uart_send_line(line);
+			} else {
+				char line[96];
+				snprintf(line, sizeof(line), "GATTN id=%u,svc=%u,char=%u,status=UNSUB",
+					 msg.slot_id, msg.svc_idx, msg.char_idx);
+				at_uart_send_line(line);
+			}
+			continue;
+		}
+
+		/* Check if this is a VSP TX notification - if so, it was already handled in gatt_notify_cb */
+		struct conn_slot *slot = conn_slot_find_active(msg.slot_id);
+		if (slot != NULL && slot->vsp_mode_active &&
+		    msg.svc_idx == slot->vsp_svc_idx &&
+		    msg.char_idx == slot->vsp_tx_char_idx) {
+			/* Already forwarded raw bytes in gatt_notify_cb, skip formatting */
 			continue;
 		}
 
@@ -1589,6 +2049,19 @@ static struct conn_slot *conn_slot_first_active(void)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
 		if (conn_slots[i].in_use && conn_slots[i].conn != NULL) {
+			return &conn_slots[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* Find the first active connection in VSP mode */
+static struct conn_slot *conn_slot_find_vsp_active(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
+		if (conn_slots[i].in_use && conn_slots[i].conn != NULL &&
+		    conn_slots[i].vsp_mode_active) {
 			return &conn_slots[i];
 		}
 	}
@@ -1691,7 +2164,18 @@ static void gatt_discovery_complete(struct conn_slot *slot, int err)
 	}
 
 	slot->gatt_discovery_done = true;
-	gatt_send_summary(slot);
+	
+	/* Suppress GATT discovery output for VSP connections (only show errors) */
+	if (!slot->is_vsp) {
+		gatt_send_summary(slot);
+	}
+
+	/* For VSP connections, defer service and characteristic check to work queue */
+	/* This avoids doing heavy processing in the BLE callback context */
+	if (slot->is_vsp) {
+		vsp_svc_check_slot_id = slot->id;
+		k_work_submit(&vsp_svc_check_work);
+	}
 }
 
 static int gatt_start_descriptor_discovery(struct conn_slot *slot);
@@ -1913,6 +2397,15 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	char ok_msg[96];
 	snprintf(ok_msg, sizeof(ok_msg), "CONNECTED id=%u,mac=%s", slot->id, mac_str);
 	at_uart_send_line(ok_msg);
+
+	/* If this is a VSP connection, automatically request MTU exchange and query GATT table */
+	if (slot->is_vsp) {
+		at_ble_req_mtu(slot->id);
+		/* Defer GATT query to allow connection to stabilize */
+		/* Use a short delay (200ms) to ensure connection is ready for GATT operations */
+		vsp_gatt_query_slot_id = slot->id;
+		k_work_schedule(&vsp_gatt_query_work, K_MSEC(200));
+	}
 }
 
 /* Disconnection callback */
@@ -1928,6 +2421,22 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	if (slot->mtu_exchange_in_progress) {
 		slot->mtu_exchange_in_progress = false;
 		memset(&slot->exchange_params, 0, sizeof(slot->exchange_params));
+	}
+
+	/* Cancel any pending VSP GATT query and service check if this was a VSP connection */
+	if (slot->is_vsp) {
+		k_work_cancel_delayable(&vsp_gatt_query_work);
+		k_work_cancel(&vsp_svc_check_work);
+	}
+
+	/* Exit VSP mode if it was active */
+	if (slot->vsp_mode_active) {
+		k_work_cancel_delayable(&vsp_uart_forward_work);
+		slot->vsp_mode_active = false;
+		char vsp_msg[96];
+		snprintf(vsp_msg, sizeof(vsp_msg), "VSP_MODE_INACTIVE id=%u,reason=disconnected",
+			 slot->id);
+		at_uart_send_line(vsp_msg);
 	}
 
 	char msg[64];
@@ -1963,6 +2472,11 @@ static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *inf
 	struct conn_slot *slot = conn_slot_find_by_conn(conn);
 
 	if (slot == NULL) {
+		return;
+	}
+
+	/* Suppress PHY_CHANGED output for VSP connections (only show errors) */
+	if (slot->is_vsp) {
 		return;
 	}
 
@@ -2693,10 +3207,13 @@ int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
 		return err;
 	}
 
-	char msg[96];
-	snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ON,type=%s", slot->id,
-		 sub->svc_idx, sub->char_idx, subscription_type_to_string(sub->type));
-	at_uart_send_line(msg);
+	/* Suppress GATTSUB messages in VSP mode */
+	if (!slot->is_vsp) {
+		char msg[96];
+		snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ON,type=%s", slot->id,
+			 sub->svc_idx, sub->char_idx, subscription_type_to_string(sub->type));
+		at_uart_send_line(msg);
+	}
 
 	return 0;
 }
@@ -2793,6 +3310,131 @@ int at_ble_gattread(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16
 
 	if (err) {
 		slot->read_in_progress = false;
+		return err;
+	}
+
+	return 0;
+}
+
+int at_ble_connect_vsp(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type)
+{
+	int err;
+	bt_addr_le_t addr;
+	int32_t slave_latency;
+	int32_t scan_interval, scan_window;
+	int32_t scan_interval_coded, scan_window_coded;
+	int ret;
+
+	if (mac_addr == NULL) {
+		return -EINVAL;
+	}
+
+	/* Reserve a slot for this connection attempt */
+	uint8_t slot_id;
+	struct conn_slot *slot = conn_slot_alloc(&slot_id);
+
+	if (slot == NULL) {
+		at_uart_send_line("Could not initiate connection (no free slots)");
+		return 0;
+	}
+
+	/* Mark as VSP connection */
+	slot->is_vsp = true;
+	memcpy(slot->mac, mac_addr, sizeof(slot->mac));
+	slot->addr_type = addr_type;
+	slot->phy = phy;
+	slot->conn = NULL;
+
+	/* Copy MAC address bytes for bt_addr_le_t */
+	for (int i = 0; i < 6; i++) {
+		addr.a.val[i] = mac_addr[i];
+	}
+	addr.type = addr_type;
+
+	/* Stop active scanning before initiating a connection */
+	if (scanning_active) {
+		int scan_stop_err = at_ble_scan_stop();
+		if (scan_stop_err < 0 && scan_stop_err != -EALREADY) {
+			conn_slot_reset(slot);
+			return scan_stop_err;
+		}
+	}
+
+	/* Load connection parameters from settings (same as at_ble_connect) */
+	ret = at_settings_get("slave_latency", &slave_latency);
+	if (ret < 0) {
+		slave_latency = 0;
+	}
+
+	int32_t sup_timeout;
+	ret = at_settings_get("sup_timeout", &sup_timeout);
+	if (ret < 0) {
+		sup_timeout = 400;
+	}
+
+	int32_t conn_int_min, conn_int_max;
+	ret = at_settings_get("conn_int_min", &conn_int_min);
+	if (ret < 0) {
+		conn_int_min = BT_GAP_INIT_CONN_INT_MIN;
+	}
+	ret = at_settings_get("conn_int_max", &conn_int_max);
+	if (ret < 0) {
+		conn_int_max = BT_GAP_INIT_CONN_INT_MAX;
+	}
+
+	ret = at_settings_get("scan_interval", &scan_interval);
+	if (ret < 0) {
+		scan_interval = BT_GAP_SCAN_FAST_INTERVAL;
+	}
+
+	ret = at_settings_get("scan_window", &scan_window);
+	if (ret < 0) {
+		scan_window = BT_GAP_SCAN_FAST_WINDOW;
+	}
+
+	ret = at_settings_get("scan_interval_coded", &scan_interval_coded);
+	if (ret < 0) {
+		scan_interval_coded = BT_GAP_SCAN_FAST_INTERVAL;
+	}
+
+	ret = at_settings_get("scan_window_coded", &scan_window_coded);
+	if (ret < 0) {
+		scan_window_coded = BT_GAP_SCAN_FAST_WINDOW;
+	}
+
+	int32_t conn_timeout_sec;
+	ret = at_settings_get("conn_timeout", &conn_timeout_sec);
+	if (ret < 0) {
+		conn_timeout_sec = 30;
+	}
+	uint16_t conn_timeout_10ms = (uint16_t)(conn_timeout_sec * 100);
+
+	struct bt_le_conn_param conn_param = {
+		.interval_min = (uint16_t)conn_int_min,
+		.interval_max = (uint16_t)conn_int_max,
+		.latency = (uint16_t)slave_latency,
+		.timeout = (uint16_t)sup_timeout,
+	};
+
+	struct bt_conn_le_create_param create_param = {
+		.options = 0,
+		.interval = (uint16_t)scan_interval,
+		.window = (uint16_t)scan_window,
+		.interval_coded = (uint16_t)scan_interval_coded,
+		.window_coded = (uint16_t)scan_window_coded,
+		.timeout = conn_timeout_10ms,
+	};
+
+	/* Set PHY option */
+	if (phy == BT_GAP_LE_PHY_CODED) {
+		create_param.options |= BT_CONN_LE_OPT_CODED;
+	}
+
+	/* Create connection (asynchronous - callback will handle result) */
+	err = bt_conn_le_create(&addr, &create_param, &conn_param, &slot->conn);
+
+	if (err) {
+		conn_slot_reset(slot);
 		return err;
 	}
 

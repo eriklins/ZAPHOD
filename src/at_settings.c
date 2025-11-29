@@ -687,7 +687,20 @@ int at_settings_get_string(const char *name, char *value, size_t value_size)
 	}
 
 	/* Ensure null termination */
+	/* len is the number of bytes read, which may or may not include null terminator */
+	if (len >= (ssize_t)value_size) {
+		len = value_size - 1;
+	}
+	
+	/* Strip any trailing null terminators, newlines, or carriage returns that might have been read */
+	/* before setting the final null terminator */
+	while (len > 0 && (value[len - 1] == '\0' || value[len - 1] == '\n' || value[len - 1] == '\r')) {
+		len--;
+	}
+	
+	/* Now set the null terminator at the correct position */
 	value[len] = '\0';
+	
 	return 0;
 }
 

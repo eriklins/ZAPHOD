@@ -2062,6 +2062,184 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+VSPCON (VSP connect - similar to AT+LECON but auto-requests MTU) */
+	if (strncmp(normalized, "AT+VSPCON", 9) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+VSPCON" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "VSPCON", 6) == 0) {
+				param_str += 6;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		uint8_t mac_bytes[6];
+		uint8_t phy_value = BT_GAP_LE_PHY_1M; /* Default: 1M PHY */
+		uint8_t addr_type_value = BT_ADDR_LE_RANDOM; /* Default: random */
+		bool has_mac = false;
+		bool has_params = false;
+
+		/* Require space before parameters */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+VSPCON" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse key=value pairs separated by commas (same as AT+LECON) */
+		while (*param_str != '\0') {
+			/* Skip leading spaces */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			/* Parse mac= parameter (case insensitive key, mandatory) */
+			if (strncasecmp_local(param_str, "mac=", 4) == 0) {
+				param_str += 4;
+
+				/* Parse 12-digit hex MAC address */
+				bool valid = true;
+
+				for (int i = 0; i < 6; i++) {
+					if (param_str[0] == '\0' || param_str[1] == '\0') {
+						valid = false;
+						break;
+					}
+
+					char hex_str[3] = {param_str[0], param_str[1], '\0'};
+					unsigned long byte_val = strtoul(hex_str, NULL, 16);
+
+					if (byte_val > 255) {
+						valid = false;
+						break;
+					}
+
+					mac_bytes[5 - i] = (uint8_t)byte_val;
+					param_str += 2;
+				}
+
+				if (!valid || (*param_str != '\0' && *param_str != ',' &&
+					       !isspace((unsigned char)*param_str))) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+
+				has_mac = true;
+				has_params = true;
+			}
+			/* Parse phy= parameter (case insensitive key and value) */
+			else if (strncasecmp_local(param_str, "phy=", 4) == 0) {
+				param_str += 4;
+
+				/* Find the end of the value (comma or whitespace) */
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+
+				/* Extract value */
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 16) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+
+				char value_buf[16];
+				memcpy(value_buf, value_start, value_len);
+				value_buf[value_len] = '\0';
+
+				/* Convert to lowercase for comparison */
+				for (size_t i = 0; i < value_len; i++) {
+					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+				}
+
+				if (strcmp(value_buf, "1mphy") == 0) {
+					phy_value = BT_GAP_LE_PHY_1M;
+				} else if (strcmp(value_buf, "lecoded") == 0) {
+					phy_value = BT_GAP_LE_PHY_CODED;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+
+				has_params = true;
+				param_str = value_end;
+			}
+			/* Parse type= parameter */
+			else if (strncasecmp_local(param_str, "type=", 5) == 0) {
+				param_str += 5;
+
+				char *endptr;
+				long value = strtol(param_str, &endptr, 10);
+				if (endptr == param_str ||
+				    (value != BT_ADDR_LE_PUBLIC && value != BT_ADDR_LE_RANDOM)) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+
+				addr_type_value = (uint8_t)value;
+				param_str = endptr;
+				has_params = true;
+			} else {
+				/* Unknown parameter */
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			/* Skip to next parameter (comma or end) */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == ',') {
+				param_str++; /* Skip comma */
+			} else if (*param_str != '\0') {
+				/* Unexpected character */
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		/* MAC address is mandatory */
+		if (!has_mac) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Attempt VSP connection (asynchronous - callback will send status and auto-request MTU) */
+		at_ble_connect_vsp(mac_bytes, phy_value, addr_type_value);
+		/* Command properly formatted - return OK immediately */
+		/* Connection status (CONNECT or error message) will be sent asynchronously */
+		at_uart_send_line("OK");
+		return;
+	}
+
 	/* Check for AT+GATTQUERY (GATT query) */
 	if (strncmp(normalized, "AT+GATTQUERY", 12) == 0) {
 		const char *param_str = original_cmd;
@@ -2860,6 +3038,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+LEFILTERX");
 		at_uart_send_line("  AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
 		at_uart_send_line("  AT+LECONX [id=<n>]");
+		at_uart_send_line("  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
 		at_uart_send_line("  AT+REQMTU id=<n>");
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");
