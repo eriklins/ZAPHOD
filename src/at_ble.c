@@ -2819,6 +2819,17 @@ int at_ble_disconnect(uint8_t slot_id)
 	return bt_conn_disconnect(slot->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 }
 
+int at_ble_disconnect_vsp(void)
+{
+	struct conn_slot *slot = conn_slot_find_vsp_active();
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	return bt_conn_disconnect(slot->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+}
+
 int at_ble_pairing_start(uint8_t slot_id, bt_security_t level)
 {
 	struct conn_slot *slot = conn_slot_find_active(slot_id);

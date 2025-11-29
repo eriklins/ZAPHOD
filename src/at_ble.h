@@ -56,6 +56,7 @@ int at_ble_filter_clear_all(void);
 int at_ble_connect(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type);
 int at_ble_connect_vsp(const uint8_t *mac_addr, uint8_t phy, uint8_t addr_type);
 int at_ble_disconnect(uint8_t slot_id);
+int at_ble_disconnect_vsp(void);
 int at_ble_gattquery(uint8_t slot_id);
 int at_ble_gattread(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx, uint16_t desc_idx,
 		    bool desc_idx_valid, bool fmt_ascii);

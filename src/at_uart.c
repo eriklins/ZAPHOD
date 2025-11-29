@@ -28,6 +28,7 @@ K_SEM_DEFINE(at_uart_rx_sem, 0, AT_UART_RX_RING_SIZE);
 
 static at_uart_line_callback_t line_callback;
 static struct k_work at_uart_process_work;
+static struct k_work at_uart_break_work;
 
 static void at_uart_process_work_handler(struct k_work *work)
 {
@@ -81,9 +82,34 @@ static void at_uart_process_work_handler(struct k_work *work)
 	}
 }
 
+static void at_uart_break_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Forward declaration - will be implemented in at_ble.c */
+	extern int at_ble_disconnect_vsp(void);
+
+	/* Disconnect active VSP connection */
+	at_ble_disconnect_vsp();
+}
+
 static void at_uart_isr(const struct device *dev, void *user_data)
 {
 	ARG_UNUSED(user_data);
+
+	/* Check for UART errors (including break condition) */
+	int err = uart_err_check(dev);
+	if (err != 0) {
+		/* Check if break condition is detected */
+		if (err & UART_BREAK) {
+			/* Only disconnect VSP if there's an active VSP connection */
+			if (at_uart_is_vsp_mode_active()) {
+				/* Submit work to handle break (disconnect VSP) */
+				k_work_submit(&at_uart_break_work);
+			}
+		}
+		/* Other errors are ignored for now */
+	}
 
 	while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
 		if (uart_irq_rx_ready(dev)) {
@@ -112,8 +138,10 @@ int at_uart_init(void)
 	ring_buf_reset(&at_uart_rx_ring);
 	line_callback = NULL;
 	k_work_init(&at_uart_process_work, at_uart_process_work_handler);
+	k_work_init(&at_uart_break_work, at_uart_break_handler);
 	uart_irq_callback_user_data_set(at_uart_dev, at_uart_isr, NULL);
 	uart_irq_rx_enable(at_uart_dev);
+	uart_irq_err_enable(at_uart_dev);
 
 	return 0;
 }
