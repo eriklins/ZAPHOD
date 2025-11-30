@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -44,6 +45,9 @@
 #define AT_SETTINGS_DEFAULT_VSP_RX_UUID "569a2001b87f490c92cb11ba5ea5167c"
 #define AT_SETTINGS_DEFAULT_VSP_WR_MODE "command"
 #define AT_SETTINGS_MAX_VSP_UUID_LEN 33  /* 32 hex chars + null terminator */
+/* Advertisement autostart default */
+#define AT_SETTINGS_DEFAULT_ADV_AUTOSTART "n"
+#define AT_SETTINGS_MAX_ADV_AUTOSTART_LEN 32  /* e.g., "ADV_NONCONN_IND|10240" */
 
 /* Valid I/O capability values */
 static const char *const iocap_valid_values[] = {
@@ -196,6 +200,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "vsp_wr_mode",
 		.default_value = AT_SETTINGS_DEFAULT_VSP_WR_MODE,
 		.max_len = 9, /* "response" + null terminator */
+	},
+	{
+		.name = "adv_autostart",
+		.default_value = AT_SETTINGS_DEFAULT_ADV_AUTOSTART,
+		.max_len = AT_SETTINGS_MAX_ADV_AUTOSTART_LEN,
 	},
 };
 
@@ -544,6 +553,58 @@ static int validate_uuid_value(const char *value)
 	return 0;
 }
 
+/* Validate adv_autostart value */
+static int validate_adv_autostart_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled ("n" or "N") */
+	if (strcasecmp(value, "n") == 0) {
+		return 0;
+	}
+
+	/* Must be in format <adv_type>|<adv_int> */
+	const char *pipe_pos = strchr(value, '|');
+	if (pipe_pos == NULL) {
+		return -EINVAL;
+	}
+
+	/* Extract adv_type (before pipe) */
+	size_t adv_type_len = pipe_pos - value;
+	if (adv_type_len == 0 || adv_type_len >= 32) {
+		return -EINVAL;
+	}
+
+	char adv_type[32];
+	memcpy(adv_type, value, adv_type_len);
+	adv_type[adv_type_len] = '\0';
+
+	/* Validate adv_type */
+	if (strcmp(adv_type, "ADV_IND") != 0 &&
+	    strcmp(adv_type, "ADV_DIRECT_IND") != 0 &&
+	    strcmp(adv_type, "ADV_SCAN_IND") != 0 &&
+	    strcmp(adv_type, "ADV_NONCONN_IND") != 0) {
+		return -EINVAL;
+	}
+
+	/* Extract adv_int (after pipe) */
+	const char *adv_int_str = pipe_pos + 1;
+	if (*adv_int_str == '\0') {
+		return -EINVAL;
+	}
+
+	/* Validate adv_int is a positive integer */
+	char *endptr;
+	unsigned long interval = strtoul(adv_int_str, &endptr, 10);
+	if (*endptr != '\0' || interval == 0 || interval > UINT32_MAX) {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 /* Validate iocap value - checks each pipe-separated token */
 static int validate_iocap_value(const char *value)
 {
@@ -649,6 +710,11 @@ int at_settings_set_string(const char *name, const char *value)
 		if (strcmp(value, "command") != 0 && strcmp(value, "response") != 0) {
 			return -EINVAL;
 		}
+	} else if (strcmp(name, "adv_autostart") == 0) {
+		err = validate_adv_autostart_value(value);
+		if (err < 0) {
+			return err;
+		}
 	}
 
 	/* Build full name and save */
@@ -740,6 +806,16 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "32 hex chars (128-bit UUID)", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "adv_autostart") == 0) {
+		/* Return allowed values for adv_autostart */
+		if (buffer_size < 64) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "n|N|<adv_type>|<adv_int> (e.g., ADV_IND|250)", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

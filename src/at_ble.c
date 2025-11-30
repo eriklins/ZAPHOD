@@ -668,6 +668,104 @@ void at_ble_apply_bondable_setting(void)
 	bt_set_bondable(bondable);
 }
 
+/* Parse adv_autostart setting value */
+static int parse_adv_autostart(const char *value, char *adv_type_str, size_t adv_type_str_size, uint32_t *interval_ms)
+{
+	if (value == NULL || adv_type_str == NULL || interval_ms == NULL) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(value, "n") == 0) {
+		return -ENODATA; /* Special return code to indicate disabled */
+	}
+
+	/* Must be in format <adv_type>|<adv_int> */
+	const char *pipe_pos = strchr(value, '|');
+	if (pipe_pos == NULL) {
+		return -EINVAL;
+	}
+
+	/* Extract adv_type (before pipe) */
+	size_t adv_type_len = pipe_pos - value;
+	if (adv_type_len == 0 || adv_type_len >= adv_type_str_size) {
+		return -EINVAL;
+	}
+
+	memcpy(adv_type_str, value, adv_type_len);
+	adv_type_str[adv_type_len] = '\0';
+
+	/* Validate adv_type */
+	if (strcmp(adv_type_str, "ADV_IND") != 0 &&
+	    strcmp(adv_type_str, "ADV_DIRECT_IND") != 0 &&
+	    strcmp(adv_type_str, "ADV_SCAN_IND") != 0 &&
+	    strcmp(adv_type_str, "ADV_NONCONN_IND") != 0) {
+		return -EINVAL;
+	}
+
+	/* Extract adv_int (after pipe) */
+	const char *adv_int_str = pipe_pos + 1;
+	if (*adv_int_str == '\0') {
+		return -EINVAL;
+	}
+
+	/* Parse adv_int as positive integer */
+	char *endptr;
+	unsigned long interval = strtoul(adv_int_str, &endptr, 10);
+	if (*endptr != '\0' || interval == 0 || interval > UINT32_MAX) {
+		return -EINVAL;
+	}
+
+	*interval_ms = (uint32_t)interval;
+	return 0;
+}
+
+/* Apply adv_autostart setting from ATS configuration */
+static void at_ble_apply_adv_autostart(void)
+{
+	char adv_autostart_str[32]; /* Max length for adv_autostart setting */
+	int ret = at_settings_get_string("adv_autostart", adv_autostart_str, sizeof(adv_autostart_str));
+
+	if (ret < 0) {
+		/* Setting not found or error - skip autostart */
+		return;
+	}
+
+	/* Parse the value */
+	char adv_type_str[32];
+	uint32_t interval_ms;
+	ret = parse_adv_autostart(adv_autostart_str, adv_type_str, sizeof(adv_type_str), &interval_ms);
+
+	if (ret == -ENODATA) {
+		/* Disabled - do nothing */
+		return;
+	}
+
+	if (ret < 0) {
+		/* Invalid format - log and skip */
+		printk("Invalid adv_autostart format, skipping autostart\n");
+		return;
+	}
+
+	/* Load saved advertisement data */
+	ret = at_ble_adv_load(false, true); /* Load both adv and scan */
+	if (ret < 0) {
+		/* Failed to load - log and skip autostart */
+		printk("Failed to load saved advertisement data for autostart (%d)\n", ret);
+		return;
+	}
+
+	/* Start advertising */
+	ret = at_ble_adv_start(adv_type_str, interval_ms);
+	if (ret < 0) {
+		/* Failed to start - log and continue */
+		printk("Failed to start advertising on autostart (%d)\n", ret);
+		return;
+	}
+
+	printk("Advertisement autostart: type=%s, interval=%u ms\n", adv_type_str, interval_ms);
+}
+
 /* Check if a security level is compatible with current iocap setting */
 static bool is_security_level_compatible(bt_security_t level)
 {
@@ -718,6 +816,9 @@ int at_ble_init(void)
 
 	/* Apply bondable setting */
 	at_ble_apply_bondable_setting();
+
+	/* Apply adv_autostart setting */
+	at_ble_apply_adv_autostart();
 
 	k_work_init_delayable(&scan_timeout_work, scan_timeout_handler);
 	k_work_init(&scan_result_work, process_scan_result_work);

@@ -365,7 +365,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "vsp_svc_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_tx_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_rx_uuid") == 0 ||
-					  strcmp(name_buf, "vsp_wr_mode") == 0);
+					  strcmp(name_buf, "vsp_wr_mode") == 0 ||
+					  strcmp(name_buf, "adv_autostart") == 0);
 
 		/* Check if it's a range query (name?) */
 		if (*name_end == '?') {
