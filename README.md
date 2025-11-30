@@ -101,7 +101,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 #### Scan Commands
 
-- `AT+LESCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]` - Start BLE scanning for advertisements
+- `AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]` - Start BLE scanning for advertisements
   - `t=<n>` - Timeout in seconds (optional, default: 0 = scan indefinitely if not specified)
   - `phy=1mphy|lecoded|both` - Select PHY for scanning (optional, default: `1mphy` if not specified)
     - `1mphy` - Use 1M PHY (1 Mbps data rate)
@@ -111,25 +111,25 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Multiple parameters can be combined with commas (e.g., `t=10,phy=lecoded,fmt=ext`)
   - Returns `OK` on success
   - Automatically stops after timeout if specified
-- `AT+LESCANX` - Stop BLE scanning
+- `AT+SCANX` - Stop BLE scanning
   - Returns `OK` on success
-- `AT+LEFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]` - Set scan filter
+- `AT+SCANFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]` - Set scan filter
   - `rssi=<n>` - Filter advertisements by RSSI (only show RSSI >= -n dBm)
   - `mac=<addr>` - Filter advertisements by MAC address (12-digit hex, e.g., `AABBCCDDEEFF`)
   - `name=<name>` - Filter advertisements by device name (e.g., `name="Device Name"` or `name=DeviceName`)
   - `dups=yes|no` - Control duplicate advertisement filtering (`yes` = show duplicates, `no` = suppress duplicates, default: `yes`)
   - Multiple filters can be combined with commas (e.g., `rssi=50,mac=AABBCCDDEEFF,name="MyDevice",dups=no`)
-  - Example: `AT+LEFILTER rssi=50` filters to show only advertisements with RSSI >= -50 dBm
-  - Example: `AT+LEFILTER mac=AABBCCDDEEFF` filters to show only advertisements from the specified MAC address
-  - Example: `AT+LEFILTER name="MyDevice"` filters to show only advertisements with the specified device name
-  - Example: `AT+LEFILTER dups=no` suppresses duplicate advertisements
+  - Example: `AT+SCANFILTER rssi=50` filters to show only advertisements with RSSI >= -50 dBm
+  - Example: `AT+SCANFILTER mac=AABBCCDDEEFF` filters to show only advertisements from the specified MAC address
+  - Example: `AT+SCANFILTER name="MyDevice"` filters to show only advertisements with the specified device name
+  - Example: `AT+SCANFILTER dups=no` suppresses duplicate advertisements
   - Returns `OK` on success
-- `AT+LEFILTERX` - Clear all scan filters (RSSI, MAC address, name, and duplicate setting)
+- `AT+SCANFILTERX` - Clear all scan filters (RSSI, MAC address, name, and duplicate setting)
   - Returns `OK` on success
 
 #### Connect Commands
 
-- `AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral (multiple simultaneous connections supported up to `CONFIG_BT_MAX_CONN`)
+- `AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral (multiple simultaneous connections supported up to `CONFIG_BT_MAX_CONN`)
   - `mac=<addr>` - MAC address of the peripheral to connect to (12-digit hex, e.g., `00112233445566`, mandatory)
   - `phy=1mphy|lecoded` - Select PHY for connection (optional, default: `1mphy` if not specified)
     - `1mphy` - Use 1M PHY (1 Mbps data rate)
@@ -140,7 +140,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Returns `OK` immediately if the command is properly formatted (connection is attempted asynchronously)
   - On successful connection, sends `CONNECTED id=<slot>,mac=<addr>` asynchronously
   - On connection failure, sends `Could not connect to <addr> (id=<slot> err=<errorcode>)` asynchronously
-- `AT+LECONX [id=<slot>]` - Disconnect an active BLE connection
+- `AT+CONNECTX [id=<slot>]` - Disconnect an active BLE connection
   - `id=<slot>` - Optional connection slot index; if omitted, the first active connection is disconnected
   - Returns `OK` if a disconnect was initiated, `ERROR` if the requested connection does not exist
   - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
@@ -241,7 +241,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 **Bond Database Management:** When the bond database reaches its maximum capacity (`CONFIG_BT_MAX_PAIRED`), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use `AT+BONDDEL` to remove unwanted bonds before the database fills up, or increase `CONFIG_BT_MAX_PAIRED` if more capacity is needed.
 
-#### GATT Commands
+#### GATT Client Commands
 
 - `AT+GATTQUERY id=<slot>` - Discover and print the peer's GATT table on the specified connection slot
   - `id=<slot>` - Connection slot index to query (mandatory)
@@ -485,7 +485,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
 - Commands are case-insensitive (automatically converted to uppercase)
 - Spaces after "AT" are optional (e.g., `AT Z` and `ATZ` are equivalent)
 - Spaces after "AT" in extended commands are also optional (e.g., `AT+HELP` and `AT +HELP` are equivalent)
-- **A space is required between the command name and any parameters** (e.g., `ATI name` is valid, but `ATIname` is not; `AT+LEFILTER rssi=50` is valid, but `AT+LEFILTERrssi=50` is not)
+- **A space is required between the command name and any parameters** (e.g., `ATI name` is valid, but `ATIname` is not; `AT+SCANFILTER rssi=50` is valid, but `AT+SCANFILTERrssi=50` is not)
 - Commands that return data (e.g., `ATI <name>`) do not include an "OK" prefix
   - During BLE scanning, advertisement data is output in real-time:
   - `fmt=short` (default) emits `ADV/SCN: MAC=<address> TYPE=<n> RSSI=<rssi> LEN=<len> [NAME="<name>"] [DATA=<ad_data>]`
@@ -528,49 +528,49 @@ AT I max_paired\r
 AT I max_mtu\r
 517\r
 
-AT+LESCAN t=10\r
+AT+SCAN t=10\r
 OK\r
 ADV: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06] [03:10] [09:FF]\r
 SCN: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06]\r
 
-AT+LESCAN phy=lecoded\r
+AT+SCAN phy=lecoded\r
 OK\r
 
-AT+LESCAN t=10,phy=both\r
+AT+SCAN t=10,phy=both\r
 OK\r
 
-AT+LESCAN t=5,fmt=ext\r
+AT+SCAN t=5,fmt=ext\r
 OK\r
 ADV: MAC=112233445566 RSSI=-58 LEN=12 NAME="Beacon" DATA=[09:42] DS=0 C:1 S:1 D:0 SR:0 E:0 PHY=1M/- INT=16 SID=0\r
 
-AT+LESCANX\r
+AT+SCANX\r
 OK\r
 
-AT+LECON mac=00112233445566\r
+AT+CONNECT mac=00112233445566\r
 OK\r
 
-AT+LECON mac=00112233445566,phy=lecoded\r
+AT+CONNECT mac=00112233445566,phy=lecoded\r
 OK\r
 
-AT+LEFILTER rssi=50\r
+AT+SCANFILTER rssi=50\r
 OK\r
 
-AT+LEFILTER mac=AABBCCDDEEFF\r
+AT+SCANFILTER mac=AABBCCDDEEFF\r
 OK\r
 
-AT+LEFILTER rssi=50,mac=AABBCCDDEEFF\r
+AT+SCANFILTER rssi=50,mac=AABBCCDDEEFF\r
 OK\r
 
-AT+LEFILTER name="MyDevice"\r
+AT+SCANFILTER name="MyDevice"\r
 OK\r
 
-AT+LEFILTER rssi=50,name="MyDevice"\r
+AT+SCANFILTER rssi=50,name="MyDevice"\r
 OK\r
 
-AT+LEFILTER dups=no\r
+AT+SCANFILTER dups=no\r
 OK\r
 
-AT+LEFILTERX\r
+AT+SCANFILTERX\r
 OK\r
 
 AT S scan_interval=?\r
@@ -603,7 +603,7 @@ AT S vsp_tx_uuid=?\r
 AT S vsp_rx_uuid=?\r
 569a2001b87f490c92cb11ba5ea5167c\r
 
-AT+LECON mac=00112233445566\r
+AT+CONNECT mac=00112233445566\r
 OK\r
 CONNECTED id=0,mac=00112233445566\r
 
@@ -656,12 +656,12 @@ Supported commands:\r
   AT\r
   AT Z\r
   AT I <name>\r
-  AT+LESCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]\r
-  AT+LESCANX\r
-  AT+LEFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]\r
-  AT+LEFILTERX\r
-  AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
-  AT+LECONX [id=<n>]\r
+  AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]\r
+  AT+SCANX\r
+  AT+SCANFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]\r
+  AT+SCANFILTERX\r
+  AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
+  AT+CONNECTX [id=<n>]\r
   AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
   AT+PAIR id=<n>[,level=2|3|4]\r
   AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>\r

@@ -483,8 +483,8 @@ static void at_process_command(const char *cmd)
 		}
 	}
 
-	/* Check for AT+LESCANX (stop BLE scan) - must check before AT+LESCAN */
-	if (strcmp(normalized, "AT+LESCANX") == 0) {
+	/* Check for AT+SCANX (stop BLE scan) - must check before AT+SCAN */
+	if (strcmp(normalized, "AT+SCANX") == 0) {
 		int ret = at_ble_scan_stop();
 		if (ret < 0) {
 			if (ret == -EALREADY) {
@@ -498,8 +498,8 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
-	/* Check for AT+LESCAN (start BLE scan) */
-	if (strncmp(normalized, "AT+LESCAN", 9) == 0) {
+	/* Check for AT+SCAN (start BLE scan) */
+	if (strncmp(normalized, "AT+SCAN", 7) == 0) {
 		/* Find the parameter start in the original command */
 		const char *param_str = original_cmd;
 		/* Skip "AT" (case insensitive) */
@@ -511,11 +511,11 @@ static void at_process_command(const char *cmd)
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
 		}
-		/* Skip "+LESCAN" (case insensitive) */
+		/* Skip "+SCAN" (case insensitive) */
 		if (*param_str == '+') {
 			param_str++;
-			if (strncasecmp_local(param_str, "LESCAN", 6) == 0) {
-				param_str += 6;
+			if (strncasecmp_local(param_str, "SCAN", 4) == 0) {
+				param_str += 4;
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -535,7 +535,7 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		/* Skip any spaces after "AT+LESCAN" */
+		/* Skip any spaces after "AT+SCAN" */
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
 		}
@@ -1347,8 +1347,8 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
-	/* Check for AT+LEFILTERX (clear all filters) - must check before AT+LEFILTER */
-	if (strcmp(normalized, "AT+LEFILTERX") == 0) {
+	/* Check for AT+SCANFILTERX (clear all filters) - must check before AT+SCANFILTER */
+	if (strcmp(normalized, "AT+SCANFILTERX") == 0) {
 		int ret = at_ble_filter_clear_all();
 		if (ret < 0) {
 			at_uart_send_line("ERROR");
@@ -1358,8 +1358,8 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
-	/* Check for AT+LEFILTER (set scan filter) */
-	if (strncmp(normalized, "AT+LEFILTER", 11) == 0) {
+	/* Check for AT+SCANFILTER (set scan filter) */
+	if (strncmp(normalized, "AT+SCANFILTER", 13) == 0) {
 		/* Find the parameter start in the original command */
 		const char *param_str = original_cmd;
 		/* Skip "AT" (case insensitive) */
@@ -1371,11 +1371,11 @@ static void at_process_command(const char *cmd)
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
 		}
-		/* Skip "+LEFILTER" (case insensitive) */
+		/* Skip "+SCANFILTER" (case insensitive) */
 		if (*param_str == '+') {
 			param_str++;
-			if (strncasecmp_local(param_str, "LEFILTER", 8) == 0) {
-				param_str += 8;
+			if (strncasecmp_local(param_str, "SCANFILTER", 10) == 0) {
+				param_str += 10;
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -1394,7 +1394,7 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		/* Skip any spaces after "AT+LEFILTER" */
+		/* Skip any spaces after "AT+SCANFILTER" */
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
 		}
@@ -1600,8 +1600,8 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
-	/* Check for AT+LECONX (disconnect from current connection) */
-	if (strncmp(normalized, "AT+LECONX", 9) == 0) {
+	/* Check for AT+CONNECTX (disconnect from current connection) */
+	if (strncmp(normalized, "AT+CONNECTX", 11) == 0) {
 		const char *param_str = original_cmd;
 		uint8_t slot_id = AT_BLE_CONN_INDEX_ANY;
 		bool has_params = false;
@@ -1618,8 +1618,8 @@ static void at_process_command(const char *cmd)
 
 		if (*param_str == '+') {
 			param_str++;
-			if (strncasecmp_local(param_str, "LECONX", 6) == 0) {
-				param_str += 6;
+			if (strncasecmp_local(param_str, "CONNECTX", 8) == 0) {
+				param_str += 8;
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -2545,8 +2545,8 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
-	/* Check for AT+LECON (connect to BLE peripheral) */
-	if (strncmp(normalized, "AT+LECON", 8) == 0) {
+	/* Check for AT+CONNECT (connect to BLE peripheral) */
+	if (strncmp(normalized, "AT+CONNECT", 10) == 0) {
 		/* Find the parameter start in the original command */
 		const char *param_str = original_cmd;
 		/* Skip "AT" (case insensitive) */
@@ -2558,11 +2558,11 @@ static void at_process_command(const char *cmd)
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
 		}
-		/* Skip "+LECON" (case insensitive) */
+		/* Skip "+CONNECT" (case insensitive) */
 		if (*param_str == '+') {
 			param_str++;
-			if (strncasecmp_local(param_str, "LECON", 5) == 0) {
-				param_str += 5;
+			if (strncasecmp_local(param_str, "CONNECT", 7) == 0) {
+				param_str += 7;
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -2584,7 +2584,7 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		/* Skip any spaces after "AT+LECON" */
+		/* Skip any spaces after "AT+CONNECT" */
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
 		}
@@ -2723,7 +2723,7 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
-	/* Check for AT+VSPCON (VSP connect - similar to AT+LECON but auto-requests MTU) */
+	/* Check for AT+VSPCON (VSP connect - similar to AT+CONNECT but auto-requests MTU) */
 	if (strncmp(normalized, "AT+VSPCON", 9) == 0) {
 		/* Find the parameter start in the original command */
 		const char *param_str = original_cmd;
@@ -2767,7 +2767,7 @@ static void at_process_command(const char *cmd)
 			param_str++;
 		}
 
-		/* Parse key=value pairs separated by commas (same as AT+LECON) */
+		/* Parse key=value pairs separated by commas (same as AT+CONNECT) */
 		while (*param_str != '\0') {
 			/* Skip leading spaces */
 			while (*param_str == ' ' || *param_str == '\t') {
@@ -3693,12 +3693,12 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT S <name>=<value>");
 		at_uart_send_line("  AT S <name>=?");
 		at_uart_send_line("  AT S ?");
-		at_uart_send_line("  AT+LESCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]");
-		at_uart_send_line("  AT+LESCANX");
-		at_uart_send_line("  AT+LEFILTER [rssi=<n>][,mac=<addr>][,name=<name>][,dups=yes|no]");
-		at_uart_send_line("  AT+LEFILTERX");
-		at_uart_send_line("  AT+LECON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
-		at_uart_send_line("  AT+LECONX [id=<n>]");
+		at_uart_send_line("  AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]");
+		at_uart_send_line("  AT+SCANX");
+		at_uart_send_line("  AT+SCANFILTER [rssi=<n>][,mac=<addr>][,name=<name>][,dups=yes|no]");
+		at_uart_send_line("  AT+SCANFILTERX");
+		at_uart_send_line("  AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
+		at_uart_send_line("  AT+CONNECTX [id=<n>]");
 		at_uart_send_line("  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
 		at_uart_send_line("  AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>][,fmt=<hex|asc>],data=<hex>|\"<ascii>\"");
 		at_uart_send_line("  AT+ADVCHANGE rpt=<adv|scn>,idx=<n>[,fmt=<hex|asc>],data=<hex>|\"<ascii>\"");
