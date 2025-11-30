@@ -435,9 +435,9 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT+ADVRESTART` stops and restarts advertising with the previous type and interval
 - `AT+ADVSAVE [rpt=<adv|scn>]` - Save advertisement and/or scan response data to non-volatile storage
   - `rpt=<adv|scn>` - Optional report type to save (if omitted, saves both)
-    - `adv` - Save only advertisement data
-    - `scn` - Save only scan response data
-    - If omitted, saves both advertisement and scan response data
+     - `adv` - Save only advertisement data
+     - `scn` - Save only scan response data
+     - If omitted, saves both advertisement and scan response data
   - Returns `OK` if the data was successfully saved
   - Returns `ERROR` on failure (e.g., storage error, data too large)
   - The saved data persists across power cycles and can be loaded with `AT+ADVLOAD`
@@ -447,16 +447,28 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT+ADVSAVE rpt=scn` saves only scan response data
 - `AT+ADVLOAD [rpt=<adv|scn>]` - Load advertisement and/or scan response data from non-volatile storage
   - `rpt=<adv|scn>` - Optional report type to load (if omitted, loads both)
-    - `adv` - Load only advertisement data
-    - `scn` - Load only scan response data
-    - If omitted, loads both advertisement and scan response data
+     - `adv` - Load only advertisement data
+     - `scn` - Load only scan response data
+     - If omitted, loads both advertisement and scan response data
   - Returns `OK` if the data was successfully loaded
   - Returns `ERROR` if the saved data was not found or if deserialization failed
   - Loaded data replaces the current in-memory advertisement/scan response data
-  - If saved data is not found, the respective data is cleared (set to empty)
+  - Returns `ERROR` if the requested report type is not found in storage
+  - When loading both (`rpt` omitted), returns `ERROR` if advertisement data is not found (scan response is optional)
   - Example: `AT+ADVLOAD` loads both advertisement and scan response data
   - Example: `AT+ADVLOAD rpt=adv` loads only advertisement data
   - Example: `AT+ADVLOAD rpt=scn` loads only scan response data
+- `AT+ADVDEL [rpt=<adv|scn>]` - Delete saved advertisement and/or scan response data from non-volatile storage
+  - `rpt=<adv|scn>` - Optional report type to delete (if omitted, deletes both)
+     - `adv` - Delete only advertisement data
+     - `scn` - Delete only scan response data
+     - If omitted, deletes both advertisement and scan response data
+  - Returns `OK` if the data was successfully deleted (or if it didn't exist)
+  - This command removes the saved data from non-volatile storage
+  - The currently composed advertisement/scan response data in memory is not affected
+  - Example: `AT+ADVDEL` deletes both saved advertisement and scan response data
+  - Example: `AT+ADVDEL rpt=adv` deletes only saved advertisement data
+  - Example: `AT+ADVDEL rpt=scn` deletes only saved scan response data
 
 #### GATT Server Commands
 

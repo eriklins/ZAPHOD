@@ -91,6 +91,7 @@ int at_ble_adv_stop(void);
 int at_ble_adv_restart(void);
 int at_ble_adv_save(bool is_scan_response, bool save_both);
 int at_ble_adv_load(bool is_scan_response, bool load_both);
+int at_ble_adv_delete(bool is_scan_response, bool delete_both);
 
 #endif /* AT_BLE_H__ */
 

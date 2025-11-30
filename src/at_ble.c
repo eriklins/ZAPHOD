@@ -4386,9 +4386,8 @@ int at_ble_adv_load(bool is_scan_response, bool load_both)
 			/* Error loading (not just not found) */
 			return (int)len;
 		} else {
-			/* Not found - clear data */
-			adv_data_count = 0;
-			memset(adv_data, 0, sizeof(adv_data));
+			/* Not found - return error since adv report is required */
+			return -ENOENT;
 		}
 
 		/* Load scan response data */
@@ -4404,7 +4403,7 @@ int at_ble_adv_load(bool is_scan_response, bool load_both)
 			/* Error loading (not just not found) */
 			return (int)len;
 		} else {
-			/* Not found - clear data */
+			/* Not found - clear data (scan response is optional when loading both) */
 			scan_data_count = 0;
 			memset(scan_data, 0, sizeof(scan_data));
 		}
@@ -4434,9 +4433,52 @@ int at_ble_adv_load(bool is_scan_response, bool load_both)
 			/* Error loading (not just not found) */
 			return (int)len;
 		} else {
-			/* Not found - clear data */
-			*count_ptr = 0;
-			memset(elements, 0, sizeof(*elements) * AT_BLE_MAX_ADV_ELEMENTS);
+			/* Not found - return error since the requested report type is required */
+			return -ENOENT;
+		}
+	}
+
+	return 0;
+}
+
+int at_ble_adv_delete(bool is_scan_response, bool delete_both)
+{
+	int err;
+	char setting_name[32];
+	/* Empty buffer for deletion - writing 0-length data deletes the entry in NVS */
+	uint8_t empty_buf[1] = {0};
+
+	if (delete_both) {
+		/* Delete advertisement data */
+		snprintf(setting_name, sizeof(setting_name), "at/adv_data");
+		/* Write empty buffer (0 length) to delete the entry */
+		err = settings_save_one(setting_name, empty_buf, 0);
+		if (err < 0 && err != -ENOENT) {
+			/* Ignore ENOENT (entry doesn't exist) */
+			return err;
+		}
+
+		/* Delete scan response data */
+		snprintf(setting_name, sizeof(setting_name), "at/scan_data");
+		/* Write empty buffer (0 length) to delete the entry */
+		err = settings_save_one(setting_name, empty_buf, 0);
+		if (err < 0 && err != -ENOENT) {
+			/* Ignore ENOENT (entry doesn't exist) */
+			return err;
+		}
+	} else {
+		/* Delete only the specified report type */
+		if (is_scan_response) {
+			snprintf(setting_name, sizeof(setting_name), "at/scan_data");
+		} else {
+			snprintf(setting_name, sizeof(setting_name), "at/adv_data");
+		}
+
+		/* Write empty buffer (0 length) to delete the entry */
+		err = settings_save_one(setting_name, empty_buf, 0);
+		if (err < 0 && err != -ENOENT) {
+			/* Ignore ENOENT (entry doesn't exist) */
+			return err;
 		}
 	}
 
