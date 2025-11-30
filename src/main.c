@@ -1649,6 +1649,227 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+GATTSADD (add service/characteristic/descriptor to GATT server composition) */
+	if (strncmp(normalized, "AT+GATTSADD", 11) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+GATTSADD" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "GATTSADD", 8) == 0) {
+				param_str += 8;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+GATTSADD" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse parameters */
+		enum {
+			TYPE_SVC,
+			TYPE_CHAR,
+			TYPE_DESC
+		} type = TYPE_SVC;
+		uint16_t svc_index = 0;
+		uint16_t char_index = 0;
+		bool has_svc = false;
+		bool has_char = false;
+		char uuid_str[64] = {0};
+		uint16_t len = 0;
+		bool has_len = false;
+		char props_str[32] = {0};
+		bool has_props = false;
+
+		/* Parse key=value pairs */
+		while (*param_str != '\0') {
+			/* Skip leading spaces and commas */
+			while (*param_str == ' ' || *param_str == '\t' || *param_str == ',') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+
+			/* Parse type= */
+			if (strncasecmp_local(param_str, "type=", 5) == 0) {
+				param_str += 5;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 3 && strncasecmp_local(value_start, "svc", 3) == 0) {
+					type = TYPE_SVC;
+				} else if (value_len == 4 && strncasecmp_local(value_start, "char", 4) == 0) {
+					type = TYPE_CHAR;
+				} else if (value_len == 4 && strncasecmp_local(value_start, "desc", 4) == 0) {
+					type = TYPE_DESC;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				param_str = value_end;
+			}
+			/* Parse svc= */
+			else if (strncasecmp_local(param_str, "svc=", 4) == 0) {
+				param_str += 4;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > UINT16_MAX) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				svc_index = (uint16_t)val;
+				has_svc = true;
+				param_str = endptr;
+			}
+			/* Parse char= */
+			else if (strncasecmp_local(param_str, "char=", 5) == 0) {
+				param_str += 5;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > UINT16_MAX) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char_index = (uint16_t)val;
+				has_char = true;
+				param_str = endptr;
+			}
+			/* Parse uuid= */
+			else if (strncasecmp_local(param_str, "uuid=", 5) == 0) {
+				param_str += 5;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= sizeof(uuid_str)) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				memcpy(uuid_str, value_start, value_len);
+				uuid_str[value_len] = '\0';
+				param_str = value_end;
+			}
+			/* Parse len= */
+			else if (strncasecmp_local(param_str, "len=", 4) == 0) {
+				param_str += 4;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > UINT16_MAX || val == 0) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				len = (uint16_t)val;
+				has_len = true;
+				param_str = endptr;
+			}
+			/* Parse props= */
+			else if (strncasecmp_local(param_str, "props=", 6) == 0) {
+				param_str += 6;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= sizeof(props_str)) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				memcpy(props_str, value_start, value_len);
+				props_str[value_len] = '\0';
+				has_props = true;
+				param_str = value_end;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		/* Validate parameters based on type */
+		if (strlen(uuid_str) == 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		int err;
+		uint16_t out_index;
+		char response[64];
+
+		if (type == TYPE_SVC) {
+			/* Service: requires uuid, no other params */
+			if (has_svc || has_char || has_len || has_props) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			err = at_ble_gatts_add_service(uuid_str, &out_index);
+			if (err != 0) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			snprintf(response, sizeof(response), "OK,svc=%u", out_index);
+			at_uart_send_line(response);
+		} else if (type == TYPE_CHAR) {
+			/* Characteristic: requires svc, uuid, len, props */
+			if (!has_svc || !has_len || !has_props) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			uint8_t properties;
+			err = at_ble_gatts_parse_properties(props_str, &properties);
+			if (err != 0) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			err = at_ble_gatts_add_char(svc_index, uuid_str, properties, len, &out_index);
+			if (err != 0) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			snprintf(response, sizeof(response), "OK,svc=%u,char=%u", svc_index, out_index);
+			at_uart_send_line(response);
+		} else if (type == TYPE_DESC) {
+			/* Descriptor: requires svc, char, uuid, len, no props */
+			if (!has_svc || !has_char || !has_len || has_props) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			err = at_ble_gatts_add_desc(svc_index, char_index, uuid_str, len, &out_index);
+			if (err != 0) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			snprintf(response, sizeof(response), "OK,svc=%u,char=%u,desc=%u", svc_index, char_index, out_index);
+			at_uart_send_line(response);
+		}
+
+		return;
+	}
+
 	/* Check for AT+SCANFILTERX (clear all filters) - must check before AT+SCANFILTER */
 	if (strcmp(normalized, "AT+SCANFILTERX") == 0) {
 		int ret = at_ble_filter_clear_all();
@@ -4011,6 +4232,8 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+ADVSAVE [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+ADVLOAD [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+ADVDEL [rpt=<adv|scn>]");
+		at_uart_send_line("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]");
+		at_uart_send_line("  AT+GATTSREG");
 		at_uart_send_line("  AT+REQMTU id=<n>");
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");

@@ -485,6 +485,54 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 #### GATT Server Commands
 
+- `AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]` - Add a service, characteristic, or descriptor to the GATT server composition
+  - **Two-phase approach**: Services are first composed in memory, then registered with `AT+GATTSREG`
+  - `type=<svc|char|desc>` - Type of GATT element to add (mandatory)
+    - `svc` - Add a primary service
+    - `char` - Add a characteristic to a service
+    - `desc` - Add a descriptor to a characteristic
+  - `svc=<n>` - Service index (required for `char` and `desc` types)
+    - Must reference an existing service that was previously added
+    - Service must not be registered yet (must call `AT+GATTSREG` after composition is complete)
+  - `char=<m>` - Characteristic index (required for `desc` type)
+    - Must reference an existing characteristic within the specified service
+  - `uuid=<uuid>` - UUID of the element (mandatory)
+    - 16-bit UUID: 4 hex digits (e.g., `1800` or `0x1800`)
+    - 128-bit UUID: 32 hex digits (e.g., `569a1101b87f490c92cb11ba5ea5167c`)
+  - `len=<n>` - Value length in bytes (mandatory for `char` and `desc` types)
+    - Must be greater than 0
+    - Maximum value depends on MTU (typically 20-512 bytes)
+  - `props=<rd|wrc|wrr|not|ind>` - Characteristic properties (required for `char` type, pipe-separated)
+    - `rd` - Readable (BT_GATT_CHRC_READ)
+    - `wrc` - Write with response (BT_GATT_CHRC_WRITE)
+    - `wrr` - Write without response (BT_GATT_CHRC_WRITE_WITHOUT_RESP)
+    - `not` - Notifications (BT_GATT_CHRC_NOTIFY) - automatically adds CCCD descriptor
+    - `ind` - Indications (BT_GATT_CHRC_INDICATE) - automatically adds CCCD descriptor
+    - Multiple properties can be combined (e.g., `rd|wrc|not`)
+    - At least one property must be specified
+  - **Returns**:
+    - For service: `OK,svc=<n>` where `<n>` is the service index (0-based)
+    - For characteristic: `OK,svc=<n>,char=<m>` where `<m>` is the characteristic index within the service (0-based)
+    - For descriptor: `OK,svc=<n>,char=<m>,desc=<k>` where `<k>` is the descriptor index within the characteristic (0-based)
+  - **Sanity checks**:
+    - Characteristic can only be added if the specified service exists
+    - Descriptor can only be added if the specified service and characteristic exist
+    - Service must not be registered yet (cannot modify registered services)
+  - **Memory**: Uses dynamic memory allocation - no predefined limits
+  - **Examples**:
+    - `AT+GATTSADD type=svc,uuid=1800` - Add a service with UUID 0x1800 (Generic Access Service), returns `OK,svc=0`
+    - `AT+GATTSADD type=char,svc=0,uuid=2A00,len=20,props=rd|not` - Add a readable characteristic with notifications to service 0, returns `OK,svc=0,char=0`
+    - `AT+GATTSADD type=char,svc=0,uuid=2A01,len=10,props=rd|wrc` - Add a readable/writable characteristic to service 0, returns `OK,svc=0,char=1`
+    - `AT+GATTSADD type=desc,svc=0,char=0,uuid=2902,len=2` - Add a descriptor to characteristic 0 in service 0, returns `OK,svc=0,char=0,desc=0`
+    - `AT+GATTSADD type=svc,uuid=569a1101b87f490c92cb11ba5ea5167c` - Add a service with 128-bit UUID
+- `AT+GATTSREG` - Register all composed GATT services with the BLE stack
+  - Registers all services, characteristics, and descriptors that were added with `AT+GATTSADD`
+  - Services become immediately available to connected BLE clients
+  - Returns `OK` if all services were successfully registered
+  - Returns `ERROR` if registration fails (e.g., invalid composition, memory error)
+  - **Note**: Once registered, services cannot be modified. To change the GATT table, services must be unregistered first (feature to be implemented)
+  - **Example**: `AT+GATTSREG` registers all composed services
+
 
 ### Asynchronous Events
 
@@ -726,6 +774,8 @@ Supported commands:\r
   AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|\"<ascii>\"\r
   AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]\r
   AT+GATTSUBX id=<n>,svc=<n>,char=<n>\r
+  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]\r
+  AT+GATTSREG\r
   AT+HELP\r
 
 AT Z\r

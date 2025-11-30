@@ -29,6 +29,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/sys/ring_buffer.h>
+#include <zephyr/kernel.h>
 
 #define AT_BLE_SCAN_TIMEOUT_MS_PER_SEC 1000
 
@@ -88,6 +89,36 @@ struct at_ble_gatt_desc {
 	struct at_ble_uuid uuid;
 };
 
+/* GATT Server composition structures (before registration) */
+struct gatt_server_char {
+	struct gatt_server_char *next;  /* Linked list of characteristics */
+	uint16_t char_index;            /* Index within service (0-based) */
+	uint8_t properties;              /* Characteristic properties (BT_GATT_CHRC_*) */
+	uint16_t value_len;              /* Value length */
+	uint8_t *value_data;             /* Value storage (dynamically allocated) */
+	struct at_ble_uuid uuid;        /* Characteristic UUID */
+	struct gatt_server_desc *descriptors; /* Linked list of descriptors */
+	uint16_t desc_count;            /* Number of descriptors */
+};
+
+struct gatt_server_desc {
+	struct gatt_server_desc *next;  /* Linked list of descriptors */
+	uint16_t desc_index;            /* Index within characteristic (0-based) */
+	uint16_t value_len;             /* Value length */
+	uint8_t *value_data;            /* Value storage (dynamically allocated) */
+	struct at_ble_uuid uuid;        /* Descriptor UUID */
+};
+
+struct gatt_server_service {
+	struct gatt_server_service *next; /* Linked list of services */
+	uint16_t svc_index;              /* Global service index (0-based) */
+	struct at_ble_uuid uuid;         /* Service UUID */
+	struct gatt_server_char *characteristics; /* Linked list of characteristics */
+	uint16_t char_count;             /* Number of characteristics */
+	bool registered;                 /* Is this service registered? */
+	struct bt_gatt_service *bt_service; /* Zephyr service structure (after registration) */
+};
+
 struct at_gatt_subscription {
 	bool in_use;
 	uint16_t svc_idx;
@@ -126,6 +157,10 @@ static bool name_filter_enabled = false;
 static char name_filter[32]; /* Device name to filter (if enabled) */
 static bool show_duplicates = true; /* Default: show duplicates (yes) */
 static enum at_ble_output_format current_format = AT_BLE_OUTPUT_FORMAT_COMPACT;
+
+/* GATT Server composition (before registration) */
+static struct gatt_server_service *gatt_server_services = NULL;
+static uint16_t gatt_server_svc_count = 0;
 
 /* Work queue item for processing scan results */
 #define AT_BLE_MAX_ADV_DATA_LEN 255
@@ -4584,5 +4619,372 @@ int at_ble_adv_delete(bool is_scan_response, bool delete_both)
 	}
 
 	return 0;
+}
+
+/* ============================================================================
+ * GATT Server Functions
+ * ============================================================================ */
+
+/* Find a service by index */
+static struct gatt_server_service *gatt_server_find_service(uint16_t svc_index)
+{
+	struct gatt_server_service *svc = gatt_server_services;
+	while (svc != NULL) {
+		if (svc->svc_index == svc_index) {
+			return svc;
+		}
+		svc = svc->next;
+	}
+	return NULL;
+}
+
+/* Find a characteristic by service and characteristic index */
+static struct gatt_server_char *gatt_server_find_char(struct gatt_server_service *svc, uint16_t char_index)
+{
+	if (svc == NULL) {
+		return NULL;
+	}
+	struct gatt_server_char *ch = svc->characteristics;
+	while (ch != NULL) {
+		if (ch->char_index == char_index) {
+			return ch;
+		}
+		ch = ch->next;
+	}
+	return NULL;
+}
+
+/* Parse UUID string (16-bit: 4 hex digits, 128-bit: 32 hex digits) */
+static int gatt_server_parse_uuid(const char *uuid_str, struct at_ble_uuid *uuid)
+{
+	if (uuid_str == NULL || uuid == NULL) {
+		return -EINVAL;
+	}
+
+	size_t len = strlen(uuid_str);
+	
+	/* Remove 0x prefix if present */
+	if (len >= 2 && uuid_str[0] == '0' && (uuid_str[1] == 'x' || uuid_str[1] == 'X')) {
+		uuid_str += 2;
+		len -= 2;
+	}
+
+	if (len == 4) {
+		/* 16-bit UUID */
+		char *endptr;
+		unsigned long val = strtoul(uuid_str, &endptr, 16);
+		if (*endptr != '\0' || val > 0xFFFF) {
+			return -EINVAL;
+		}
+		uuid->type = AT_BLE_UUID_TYPE_16;
+		uuid->u16 = (uint16_t)val;
+		return 0;
+	} else if (len == 32) {
+		/* 128-bit UUID */
+		uuid->type = AT_BLE_UUID_TYPE_128;
+		for (int i = 0; i < 16; i++) {
+			char hex_str[3] = {uuid_str[i * 2], uuid_str[i * 2 + 1], '\0'};
+			char *endptr;
+			unsigned long val = strtoul(hex_str, &endptr, 16);
+			if (*endptr != '\0' || val > 0xFF) {
+				return -EINVAL;
+			}
+			uuid->u128[i] = (uint8_t)val;
+		}
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
+/* Parse properties string (rd|wrc|wrr|not|ind) */
+static int gatt_server_parse_properties_internal(const char *props_str, uint8_t *properties)
+{
+	if (props_str == NULL || properties == NULL) {
+		return -EINVAL;
+	}
+
+	*properties = 0;
+	const char *pos = props_str;
+	const char *token_start;
+	size_t token_len;
+
+	/* Parse pipe-separated values */
+	while (*pos != '\0') {
+		/* Skip leading spaces */
+		while (*pos == ' ' || *pos == '\t' || *pos == '|') {
+			pos++;
+		}
+		if (*pos == '\0') {
+			break;
+		}
+
+		token_start = pos;
+
+		/* Find end of token (pipe, space, or end of string) */
+		while (*pos != '\0' && *pos != '|' && *pos != ' ' && *pos != '\t') {
+			pos++;
+		}
+
+		token_len = pos - token_start;
+		if (token_len == 0) {
+			continue;
+		}
+
+		/* Check token and set corresponding property */
+		if (strncasecmp(token_start, "rd", token_len) == 0 && token_len == 2) {
+			*properties |= BT_GATT_CHRC_READ;
+		} else if (strncasecmp(token_start, "wrc", token_len) == 0 && token_len == 3) {
+			*properties |= BT_GATT_CHRC_WRITE;
+		} else if (strncasecmp(token_start, "wrr", token_len) == 0 && token_len == 3) {
+			*properties |= BT_GATT_CHRC_WRITE_WITHOUT_RESP;
+		} else if (strncasecmp(token_start, "not", token_len) == 0 && token_len == 3) {
+			*properties |= BT_GATT_CHRC_NOTIFY;
+		} else if (strncasecmp(token_start, "ind", token_len) == 0 && token_len == 3) {
+			*properties |= BT_GATT_CHRC_INDICATE;
+		} else {
+			return -EINVAL; /* Invalid property */
+		}
+	}
+
+	if (*properties == 0) {
+		return -EINVAL; /* At least one property must be specified */
+	}
+
+	return 0;
+}
+
+/* Public API: Parse properties string */
+int at_ble_gatts_parse_properties(const char *props_str, uint8_t *properties)
+{
+	return gatt_server_parse_properties_internal(props_str, properties);
+}
+
+/* Free a descriptor and its data */
+static void gatt_server_free_desc(struct gatt_server_desc *desc)
+{
+	if (desc == NULL) {
+		return;
+	}
+	if (desc->value_data != NULL) {
+		free(desc->value_data);
+	}
+	free(desc);
+}
+
+/* Free a characteristic and its descriptors */
+static void gatt_server_free_char(struct gatt_server_char *ch)
+{
+	if (ch == NULL) {
+		return;
+	}
+	/* Free all descriptors */
+	struct gatt_server_desc *desc = ch->descriptors;
+	while (desc != NULL) {
+		struct gatt_server_desc *next = desc->next;
+		gatt_server_free_desc(desc);
+		desc = next;
+	}
+	if (ch->value_data != NULL) {
+		free(ch->value_data);
+	}
+	free(ch);
+}
+
+/* Free a service and its characteristics */
+static void gatt_server_free_service(struct gatt_server_service *svc)
+{
+	if (svc == NULL) {
+		return;
+	}
+	/* Free all characteristics */
+	struct gatt_server_char *ch = svc->characteristics;
+	while (ch != NULL) {
+		struct gatt_server_char *next = ch->next;
+		gatt_server_free_char(ch);
+		ch = next;
+	}
+	free(svc);
+}
+
+/* Free all composed GATT server data */
+static void gatt_server_free_all(void)
+{
+	struct gatt_server_service *svc = gatt_server_services;
+	while (svc != NULL) {
+		struct gatt_server_service *next = svc->next;
+		gatt_server_free_service(svc);
+		svc = next;
+	}
+	gatt_server_services = NULL;
+	gatt_server_svc_count = 0;
+}
+
+/* Public API: Add a service to GATT server composition */
+int at_ble_gatts_add_service(const char *uuid_str, uint16_t *out_svc_index)
+{
+	struct at_ble_uuid uuid;
+	int err;
+
+	if (uuid_str == NULL || out_svc_index == NULL) {
+		return -EINVAL;
+	}
+
+	/* Parse UUID */
+	err = gatt_server_parse_uuid(uuid_str, &uuid);
+	if (err != 0) {
+		return err;
+	}
+
+	/* Allocate new service */
+	struct gatt_server_service *svc = malloc(sizeof(struct gatt_server_service));
+	if (svc == NULL) {
+		return -ENOMEM;
+	}
+
+	memset(svc, 0, sizeof(struct gatt_server_service));
+	svc->svc_index = gatt_server_svc_count++;
+	svc->uuid = uuid;
+	svc->registered = false;
+	svc->bt_service = NULL;
+	svc->characteristics = NULL;
+	svc->char_count = 0;
+
+	/* Add to linked list */
+	svc->next = gatt_server_services;
+	gatt_server_services = svc;
+
+	*out_svc_index = svc->svc_index;
+	return 0;
+}
+
+/* Public API: Add a characteristic to a service */
+int at_ble_gatts_add_char(uint16_t svc_index, const char *uuid_str, uint8_t properties,
+			  uint16_t value_len, uint16_t *out_char_index)
+{
+	struct gatt_server_service *svc;
+	struct at_ble_uuid uuid;
+	int err;
+
+	if (uuid_str == NULL || out_char_index == NULL || value_len == 0) {
+		return -EINVAL;
+	}
+
+	/* Find service */
+	svc = gatt_server_find_service(svc_index);
+	if (svc == NULL) {
+		return -ENOENT;
+	}
+
+	/* Service must not be registered yet */
+	if (svc->registered) {
+		return -EINVAL;
+	}
+
+	/* Parse UUID */
+	err = gatt_server_parse_uuid(uuid_str, &uuid);
+	if (err != 0) {
+		return err;
+	}
+
+	/* Allocate new characteristic */
+	struct gatt_server_char *ch = malloc(sizeof(struct gatt_server_char));
+	if (ch == NULL) {
+		return -ENOMEM;
+	}
+
+	memset(ch, 0, sizeof(struct gatt_server_char));
+	ch->char_index = svc->char_count++;
+	ch->properties = properties;
+	ch->value_len = value_len;
+	ch->uuid = uuid;
+	ch->descriptors = NULL;
+	ch->desc_count = 0;
+
+	/* Allocate value buffer */
+	ch->value_data = malloc(value_len);
+	if (ch->value_data == NULL) {
+		free(ch);
+		return -ENOMEM;
+	}
+	memset(ch->value_data, 0, value_len);
+
+	/* Add to linked list */
+	ch->next = svc->characteristics;
+	svc->characteristics = ch;
+
+	*out_char_index = ch->char_index;
+	return 0;
+}
+
+/* Public API: Add a descriptor to a characteristic */
+int at_ble_gatts_add_desc(uint16_t svc_index, uint16_t char_index, const char *uuid_str,
+			  uint16_t value_len, uint16_t *out_desc_index)
+{
+	struct gatt_server_service *svc;
+	struct gatt_server_char *ch;
+	struct at_ble_uuid uuid;
+	int err;
+
+	if (uuid_str == NULL || out_desc_index == NULL || value_len == 0) {
+		return -EINVAL;
+	}
+
+	/* Find service */
+	svc = gatt_server_find_service(svc_index);
+	if (svc == NULL) {
+		return -ENOENT;
+	}
+
+	/* Service must not be registered yet */
+	if (svc->registered) {
+		return -EINVAL;
+	}
+
+	/* Find characteristic */
+	ch = gatt_server_find_char(svc, char_index);
+	if (ch == NULL) {
+		return -ENOENT;
+	}
+
+	/* Parse UUID */
+	err = gatt_server_parse_uuid(uuid_str, &uuid);
+	if (err != 0) {
+		return err;
+	}
+
+	/* Allocate new descriptor */
+	struct gatt_server_desc *desc = malloc(sizeof(struct gatt_server_desc));
+	if (desc == NULL) {
+		return -ENOMEM;
+	}
+
+	memset(desc, 0, sizeof(struct gatt_server_desc));
+	desc->desc_index = ch->desc_count++;
+	desc->value_len = value_len;
+	desc->uuid = uuid;
+
+	/* Allocate value buffer */
+	desc->value_data = malloc(value_len);
+	if (desc->value_data == NULL) {
+		free(desc);
+		return -ENOMEM;
+	}
+	memset(desc->value_data, 0, value_len);
+
+	/* Add to linked list */
+	desc->next = ch->descriptors;
+	ch->descriptors = desc;
+
+	*out_desc_index = desc->desc_index;
+	return 0;
+}
+
+/* Public API: Register all composed GATT services */
+int at_ble_gatts_register(void)
+{
+	/* TODO: Implement registration - convert composition to Zephyr structures and register */
+	/* This is a placeholder - will be implemented in next step */
+	return -ENOSYS;
 }
 

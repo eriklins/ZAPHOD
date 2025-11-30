@@ -92,6 +92,13 @@ int at_ble_adv_restart(void);
 int at_ble_adv_save(bool is_scan_response, bool save_both);
 int at_ble_adv_load(bool is_scan_response, bool load_both);
 int at_ble_adv_delete(bool is_scan_response, bool delete_both);
+int at_ble_gatts_add_service(const char *uuid_str, uint16_t *out_svc_index);
+int at_ble_gatts_add_char(uint16_t svc_index, const char *uuid_str, uint8_t properties,
+			  uint16_t value_len, uint16_t *out_char_index);
+int at_ble_gatts_add_desc(uint16_t svc_index, uint16_t char_index, const char *uuid_str,
+			  uint16_t value_len, uint16_t *out_desc_index);
+int at_ble_gatts_parse_properties(const char *props_str, uint8_t *properties);
+int at_ble_gatts_register(void);
 
 #endif /* AT_BLE_H__ */
 
