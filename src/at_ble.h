@@ -83,6 +83,10 @@ int at_ble_bond_test(const uint8_t *mac_addr);
 int at_ble_req_mtu(uint8_t slot_id);
 int at_ble_get_conn_param(uint8_t slot_id, const char *param_name, char *value_str, size_t value_str_len);
 int at_ble_req_phy(uint8_t slot_id, uint8_t phy);
+int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const char *data_str);
+int at_ble_adv_clear(bool is_scan_response, bool clear_both);
+int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms);
+int at_ble_adv_stop(void);
 
 #endif /* AT_BLE_H__ */
 

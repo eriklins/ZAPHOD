@@ -204,6 +204,22 @@ static struct k_work_delayable vsp_uart_forward_work;
 
 static struct bond_list_data bond_list_result;
 
+/* Advertisement data storage */
+#define AT_BLE_MAX_ADV_ELEMENTS 10
+#define AT_BLE_MAX_ADV_ELEMENT_DATA_LEN 253  /* Max for extended advertising (255 - 1 length - 1 type) */
+
+struct adv_element {
+	uint8_t type;
+	uint8_t data_len;
+	uint8_t data[AT_BLE_MAX_ADV_ELEMENT_DATA_LEN];
+};
+
+static struct adv_element adv_data[AT_BLE_MAX_ADV_ELEMENTS];
+static size_t adv_data_count = 0;
+
+static struct adv_element scan_data[AT_BLE_MAX_ADV_ELEMENTS];
+static size_t scan_data_count = 0;
+
 /* Extract device name from advertisement data */
 static const char *extract_device_name(const struct bt_data *ad, size_t ad_len)
 {
@@ -2167,6 +2183,115 @@ static struct conn_slot *conn_slot_find_vsp_active(void)
 	return NULL;
 }
 
+/* Parse hex string to bytes */
+static int parse_hex_string(const char *hex_str, uint8_t *out, size_t *out_len, size_t max_len)
+{
+	if (hex_str == NULL || out == NULL || out_len == NULL) {
+		return -EINVAL;
+	}
+
+	size_t hex_len = strlen(hex_str);
+	if (hex_len == 0 || hex_len % 2 != 0) {
+		return -EINVAL; /* Hex string must have even number of characters */
+	}
+
+	size_t bytes_needed = hex_len / 2;
+	if (bytes_needed > max_len) {
+		return -ENOSPC; /* Too long */
+	}
+
+	for (size_t i = 0; i < hex_len; i += 2) {
+		char hex_byte[3] = {hex_str[i], hex_str[i + 1], '\0'};
+		char *endptr;
+		unsigned long val = strtoul(hex_byte, &endptr, 16);
+		if (*endptr != '\0' || val > 0xFF) {
+			return -EINVAL; /* Invalid hex character */
+		}
+		out[i / 2] = (uint8_t)val;
+	}
+
+	*out_len = bytes_needed;
+	return 0;
+}
+
+/* Parse quoted ASCII string to bytes */
+static int parse_ascii_string(const char *ascii_str, uint8_t *out, size_t *out_len, size_t max_len)
+{
+	if (ascii_str == NULL || out == NULL || out_len == NULL) {
+		return -EINVAL;
+	}
+
+	/* Check for quotes */
+	size_t ascii_len = strlen(ascii_str);
+	if (ascii_len < 2 || ascii_str[0] != '"' || ascii_str[ascii_len - 1] != '"') {
+		return -EINVAL; /* Must be quoted */
+	}
+
+	/* Extract string between quotes */
+	const char *start = ascii_str + 1;
+	const char *end = ascii_str + ascii_len - 1;
+	size_t len = end - start;
+
+	if (len > max_len) {
+		return -ENOSPC; /* Too long */
+	}
+
+	/* Copy bytes */
+	memcpy(out, start, len);
+	*out_len = len;
+	return 0;
+}
+
+/* Clear advertisement or scan response data */
+static void adv_clear(bool is_scan_response)
+{
+	if (is_scan_response) {
+		scan_data_count = 0;
+		memset(scan_data, 0, sizeof(scan_data));
+	} else {
+		adv_data_count = 0;
+		memset(adv_data, 0, sizeof(adv_data));
+	}
+}
+
+/* Add element to advertisement or scan response data */
+static int adv_add_element(bool is_scan_response, uint8_t type, const uint8_t *data, size_t data_len)
+{
+	struct adv_element *elements;
+	size_t *count;
+	size_t max_elements;
+
+	if (is_scan_response) {
+		elements = scan_data;
+		count = &scan_data_count;
+		max_elements = ARRAY_SIZE(scan_data);
+	} else {
+		elements = adv_data;
+		count = &adv_data_count;
+		max_elements = ARRAY_SIZE(adv_data);
+	}
+
+	/* Check if we have space for another element */
+	if (*count >= max_elements) {
+		return -ENOSPC;
+	}
+
+	/* Check data length */
+	if (data_len > AT_BLE_MAX_ADV_ELEMENT_DATA_LEN) {
+		return -EINVAL;
+	}
+
+	/* Add element */
+	elements[*count].type = type;
+	elements[*count].data_len = data_len;
+	if (data_len > 0 && data != NULL) {
+		memcpy(elements[*count].data, data, data_len);
+	}
+
+	(*count)++;
+	return 0;
+}
+
 static uint16_t gatt_char_range_end(const struct conn_slot *slot, uint16_t service_index,
 				    uint16_t char_index)
 {
@@ -3852,5 +3977,124 @@ int at_ble_req_phy(uint8_t slot_id, uint8_t phy)
 
 	return 0;
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
+}
+
+int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const char *data_str)
+{
+	uint8_t data_buf[AT_BLE_MAX_ADV_ELEMENT_DATA_LEN];
+	size_t data_len = 0;
+	int err;
+
+	if (fmt == NULL || data_str == NULL) {
+		return -EINVAL;
+	}
+
+	/* Parse data based on format */
+	if (strcmp(fmt, "hex") == 0) {
+		err = parse_hex_string(data_str, data_buf, &data_len, sizeof(data_buf));
+		if (err != 0) {
+			return err;
+		}
+	} else if (strcmp(fmt, "asc") == 0) {
+		err = parse_ascii_string(data_str, data_buf, &data_len, sizeof(data_buf));
+		if (err != 0) {
+			return err;
+		}
+	} else {
+		return -EINVAL; /* Invalid format */
+	}
+
+	/* Add element */
+	return adv_add_element(is_scan_response, type, data_buf, data_len);
+}
+
+int at_ble_adv_clear(bool is_scan_response, bool clear_both)
+{
+	if (clear_both) {
+		/* Clear both advertisement and scan response data */
+		adv_clear(false); /* Clear advertisement */
+		adv_clear(true);  /* Clear scan response */
+	} else {
+		/* Clear only the specified report type */
+		adv_clear(is_scan_response);
+	}
+	return 0;
+}
+
+int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms)
+{
+	/* Convert stored advertisement data to struct bt_data arrays */
+	static struct bt_data ad_bt_data[AT_BLE_MAX_ADV_ELEMENTS];
+	static struct bt_data sd_bt_data[AT_BLE_MAX_ADV_ELEMENTS];
+
+	/* Convert advertisement data */
+	for (size_t i = 0; i < adv_data_count; i++) {
+		ad_bt_data[i].type = adv_data[i].type;
+		ad_bt_data[i].data_len = adv_data[i].data_len;
+		ad_bt_data[i].data = adv_data[i].data;
+	}
+
+	/* Convert scan response data */
+	for (size_t i = 0; i < scan_data_count; i++) {
+		sd_bt_data[i].type = scan_data[i].type;
+		sd_bt_data[i].data_len = scan_data[i].data_len;
+		sd_bt_data[i].data = scan_data[i].data;
+	}
+
+	/* Determine advertising type and options */
+	struct bt_le_adv_param adv_param = {
+		.id = BT_ID_DEFAULT,
+		.options = 0,
+	};
+
+	/* Convert interval from milliseconds to 0.625ms units */
+	/* Minimum: 20ms (32 units), Maximum: 10240ms (16384 units) */
+	/* Clamp to valid range */
+	uint32_t interval_units = (interval_ms * 8) / 5; /* Convert ms to 0.625ms units */
+	if (interval_units < 32) {
+		interval_units = 32; /* Minimum 20ms */
+	}
+	if (interval_units > 16384) {
+		interval_units = 16384; /* Maximum 10240ms */
+	}
+
+	adv_param.interval_min = (uint16_t)interval_units;
+	adv_param.interval_max = (uint16_t)interval_units;
+
+	/* Map advertising type string to Zephyr options */
+	/* Note: Zephyr uses bit flags in options field */
+	if (strcmp(adv_type_str, "ADV_IND") == 0) {
+		/* Connectable undirected advertising */
+		adv_param.options = BT_LE_ADV_OPT_CONN;
+	} else if (strcmp(adv_type_str, "ADV_DIRECT_IND") == 0) {
+		/* Connectable directed advertising */
+		/* Note: True directed advertising requires a peer address, but we'll use fast intervals */
+		adv_param.options = BT_LE_ADV_OPT_CONN;
+		/* Directed advertising uses shorter intervals */
+		adv_param.interval_min = BT_GAP_ADV_FAST_INT_MIN_1;
+		adv_param.interval_max = BT_GAP_ADV_FAST_INT_MAX_1;
+	} else if (strcmp(adv_type_str, "ADV_SCAN_IND") == 0) {
+		/* Scannable undirected advertising (non-connectable but scannable) */
+		adv_param.options = BT_LE_ADV_OPT_SCANNABLE;
+	} else if (strcmp(adv_type_str, "ADV_NONCONN_IND") == 0) {
+		/* Non-connectable undirected advertising */
+		adv_param.options = BT_LE_ADV_OPT_NONE;
+	} else {
+		return -EINVAL; /* Invalid advertising type */
+	}
+
+	/* Start advertising */
+	int err = bt_le_adv_start(&adv_param, ad_bt_data, adv_data_count,
+				   sd_bt_data, scan_data_count);
+	if (err != 0) {
+		return err;
+	}
+
+	return 0;
+}
+
+int at_ble_adv_stop(void)
+{
+	return bt_le_adv_stop();
 }
 

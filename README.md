@@ -345,6 +345,69 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - **UART Break Detection:** If a UART break condition is detected while VSP mode is active, the active VSP connection is automatically disconnected. This provides a way to exit VSP mode by sending a break signal on the UART line.
   - Example: `AT+VSPCON mac=00112233445566` connects and activates VSP mode if all required characteristics are found
 
+### BLE Peripheral Role Commands
+
+#### Advertising Commands
+
+- `AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>][,fmt=<hex|asc>],data=<hex>|"<ascii>"` - Add an element to advertisement or scan response data
+  - `rpt=<adv|scn>` - Report type (optional, default: `adv`)
+    - `adv` - Add to advertisement data (default)
+    - `scn` - Add to scan response data
+  - `ad=0x<hex>` - Advertisement data type as a hex byte (mandatory, e.g., `ad=0x09` for complete local name)
+    - Common AD types:
+       - `0x01` - Flags
+       - `0x09` - Complete local name
+       - `0x0A` - TX power level
+       - `0x07` - Complete 128-bit UUIDs
+       - `0xFF` - Manufacturer-specific data
+  - `fmt=<hex|asc>` - Data format (optional, default: `hex`)
+    - `hex` - Data is provided as a hex string (e.g., `data=30313233`)
+    - `asc` - Data is provided as an ASCII string in double quotes (e.g., `data="0123"`)
+  - `data=<hex>` or `data="<ascii>"` - Data payload (mandatory)
+    - For `fmt=hex` (default): ASCII hex string (e.g., `data=30313233` for bytes 0x30, 0x31, 0x32, 0x33)
+    - For `fmt=asc`: ASCII string in double quotes (e.g., `data="MyDevice"`)
+  - Multiple parameters are separated by commas
+  - Returns `OK` if the element was successfully added
+  - Returns `ERROR` on invalid parameters, data too long, or buffer full
+  - Can be called multiple times to build up advertisement and scan response data
+  - Maximum 10 elements per report type (advertisement or scan response)
+  - Maximum 253 bytes per element (extended advertising support)
+  - Example: `AT+ADVADD rpt=adv,ad=0x09,fmt=asc,data="MyDevice"` adds complete local name "MyDevice" to advertisement data
+  - Example: `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags (0x06 = general discoverable, no BR/EDR) to advertisement data
+  - Example: `AT+ADVADD rpt=scn,ad=0x09,fmt=asc,data="More Info"` adds complete local name "More Info" to scan response data
+- `AT+ADVCLR [rpt=<adv|scn>]` - Clear advertisement and/or scan response data
+  - `rpt=<adv|scn>` - Optional report type to clear (if omitted, clears both)
+     - `adv` - Clear only advertisement data
+     - `scn` - Clear only scan response data
+     - If omitted, clears both advertisement and scan response data
+  - Returns `OK` if the data was successfully cleared
+  - Returns `ERROR` on invalid parameters
+  - Example: `AT+ADVCLR` clears both advertisement and scan response data
+  - Example: `AT+ADVCLR rpt=adv` clears only advertisement data
+  - Example: `AT+ADVCLR rpt=scn` clears only scan response data
+- `AT+ADVSTART type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>` - Start BLE advertising with composed data
+  - `type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>` - Advertising type (mandatory)
+     - `ADV_IND` - Connectable undirected advertising (general discoverable, connectable)
+     - `ADV_DIRECT_IND` - Connectable directed advertising (directed to specific device, uses fast interval)
+     - `ADV_SCAN_IND` - Scannable undirected advertising (scannable but not connectable)
+     - `ADV_NONCONN_IND` - Non-connectable undirected advertising (neither connectable nor scannable)
+  - `int=<n>` - Advertising interval in milliseconds (mandatory, range: 20-10240ms)
+    - The interval is converted to BLE units (0.625ms) internally
+    - Values below 20ms are clamped to 20ms
+    - Values above 10240ms are clamped to 10240ms
+    - For `ADV_DIRECT_IND`, the interval is automatically set to fast advertising values
+  - Returns `OK` if advertising started successfully
+  - Returns `ERROR` on invalid parameters, missing data, or if advertising fails to start
+  - Uses the advertisement and scan response data previously composed with `AT+ADVADD`
+  - If no advertisement data has been added, advertising will start with empty data
+  - Example: `AT+ADVSTART type=ADV_IND,int=100` starts connectable undirected advertising with 100ms interval
+  - Example: `AT+ADVSTART type=ADV_NONCONN_IND,int=500` starts non-connectable advertising with 500ms interval
+- `AT+ADVSTOP` - Stop BLE advertising
+  - No parameters required
+  - Returns `OK` if advertising was stopped successfully
+  - Returns `ERROR` if advertising was not active or if stopping failed
+  - Example: `AT+ADVSTOP` stops the currently active advertising
+
 ### Asynchronous Events
 
 #### Connection Events
