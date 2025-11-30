@@ -67,6 +67,7 @@ int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
 			 enum at_gatt_subscribe_type type, bool fmt_ascii);
 int at_ble_gattunsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx);
 bool at_ble_is_vsp_mode_active(void);
+void at_ble_vsp_trigger_uart_forward(void);
 int at_ble_pairing_start(uint8_t slot_id, bt_security_t level);
 int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int passkey,
 			   const uint8_t *oob_local, const uint8_t *oob_remote);

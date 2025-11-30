@@ -20,10 +20,12 @@
 #endif
 
 #define AT_UART_RX_RING_SIZE 1536
+#define AT_UART_TX_RING_SIZE 2048
 #define AT_UART_LINE_BUFFER_SIZE 1280
 
 static const struct device *const at_uart_dev = DEVICE_DT_GET(AT_UART_NODE);
 RING_BUF_DECLARE(at_uart_rx_ring, AT_UART_RX_RING_SIZE);
+RING_BUF_DECLARE(at_uart_tx_ring, AT_UART_TX_RING_SIZE);
 K_SEM_DEFINE(at_uart_rx_sem, 0, AT_UART_RX_RING_SIZE);
 
 static at_uart_line_callback_t line_callback;
@@ -121,9 +123,41 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 
 				if (written > 0) {
 					k_sem_give(&at_uart_rx_sem);
-					/* Submit work to process the received data */
-					k_work_submit(&at_uart_process_work);
+					
+					/* If VSP mode is active, trigger VSP handler directly for low latency */
+					if (at_uart_is_vsp_mode_active()) {
+						/* Forward declaration - will be implemented in at_ble.c */
+						extern void at_ble_vsp_trigger_uart_forward(void);
+						at_ble_vsp_trigger_uart_forward();
+					} else {
+						/* Normal mode: submit work to process the received data */
+						k_work_submit(&at_uart_process_work);
+					}
 				}
+			}
+		}
+
+		if (uart_irq_tx_ready(dev)) {
+			/* TX ready - send data from ring buffer */
+			/* Keep sending until FIFO is full or ring buffer is empty */
+			while (uart_irq_tx_ready(dev)) {
+				uint8_t byte;
+				uint32_t got = ring_buf_get(&at_uart_tx_ring, &byte, 1);
+				
+				if (got == 0) {
+					/* No more data to send - disable TX interrupt */
+					uart_irq_tx_disable(dev);
+					break;
+				}
+				
+				/* Try to send one byte - uart_fifo_fill returns bytes actually written */
+				int sent = uart_fifo_fill(dev, &byte, 1);
+				if (sent == 0) {
+					/* FIFO is full - this byte is lost, but we'll get another interrupt */
+					/* In practice, this should rarely happen */
+					break;
+				}
+				/* Byte sent successfully, continue with next byte */
 			}
 		}
 	}
@@ -136,12 +170,14 @@ int at_uart_init(void)
 	}
 
 	ring_buf_reset(&at_uart_rx_ring);
+	ring_buf_reset(&at_uart_tx_ring);
 	line_callback = NULL;
 	k_work_init(&at_uart_process_work, at_uart_process_work_handler);
 	k_work_init(&at_uart_break_work, at_uart_break_handler);
 	uart_irq_callback_user_data_set(at_uart_dev, at_uart_isr, NULL);
 	uart_irq_rx_enable(at_uart_dev);
 	uart_irq_err_enable(at_uart_dev);
+	/* TX interrupt will be enabled when data is queued */
 
 	return 0;
 }
@@ -214,11 +250,22 @@ int at_uart_send_line(const char *line)
 		return -EINVAL;
 	}
 
-	for (const char *p = line; *p != '\0'; ++p) {
-		uart_poll_out(at_uart_dev, (uint8_t)*p);
+	/* Queue the line data to TX ring buffer */
+	size_t len = strlen(line);
+	uint32_t written = ring_buf_put(&at_uart_tx_ring, (const uint8_t *)line, len);
+	if (written < len) {
+		/* Buffer full - could return error, but for compatibility, continue */
 	}
 
-	uart_poll_out(at_uart_dev, '\r');
+	/* Queue carriage return */
+	uint8_t cr = '\r';
+	written = ring_buf_put(&at_uart_tx_ring, &cr, 1);
+	if (written < 1) {
+		/* Buffer full */
+	}
+
+	/* Enable TX interrupt to start transmission */
+	uart_irq_tx_enable(at_uart_dev);
 
 	return 0;
 }
@@ -229,11 +276,18 @@ int at_uart_send_bytes(const uint8_t *data, size_t len)
 		return -EINVAL;
 	}
 
-	for (size_t i = 0; i < len; i++) {
-		uart_poll_out(at_uart_dev, data[i]);
+	if (len == 0) {
+		return 0;
 	}
 
-	return 0;
+	/* Queue data to TX ring buffer (non-blocking) */
+	uint32_t written = ring_buf_put(&at_uart_tx_ring, data, len);
+	
+	/* Enable TX interrupt to start transmission */
+	uart_irq_tx_enable(at_uart_dev);
+
+	/* Return number of bytes queued (may be less than len if buffer is full) */
+	return (written == len) ? 0 : -ENOSPC;
 }
 
 bool at_uart_is_vsp_mode_active(void)

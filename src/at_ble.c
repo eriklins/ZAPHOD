@@ -1292,8 +1292,9 @@ static void vsp_svc_check_handler(struct k_work *work)
 							snprintf(msg, sizeof(msg),
 								 "VSP_MODE_ACTIVE id=%u", slot->id);
 							at_uart_send_line(msg);
-							/* Start UART → RX forwarding */
-							k_work_schedule(&vsp_uart_forward_work, K_MSEC(10));
+							/* Start UART → RX forwarding (will be triggered by UART ISR when data arrives) */
+							/* Trigger immediately to check for any pending data */
+							k_work_schedule(&vsp_uart_forward_work, K_NO_WAIT);
 						} else {
 							/* Subscription failed */
 							char msg[128];
@@ -1352,11 +1353,8 @@ static void vsp_uart_forward_handler(struct k_work *work)
 		slot->vsp_uart_pending_len += new_data;
 	}
 
-	/* If no pending data, schedule next check and return */
+	/* If no pending data or write in progress, return (will be triggered by UART ISR when data arrives) */
 	if (slot->vsp_uart_pending_len == 0 || slot->write_in_progress) {
-		if (slot->vsp_mode_active) {
-			k_work_schedule(&vsp_uart_forward_work, K_MSEC(10));
-		}
 		return;
 	}
 
@@ -1443,9 +1441,16 @@ static void vsp_uart_forward_handler(struct k_work *work)
 		slot->vsp_uart_pending_offset = 0;
 	}
 
-	/* Schedule next check if VSP mode is still active */
-	if (slot->vsp_mode_active) {
-		k_work_schedule(&vsp_uart_forward_work, K_MSEC(10));
+	/* If there's more data available and not waiting for write response, schedule immediately */
+	/* If waiting for write response, the callback will trigger the handler */
+	/* If no data, handler will be triggered by UART ISR when new data arrives */
+	if (slot->vsp_mode_active && !slot->write_in_progress) {
+		/* Check if there's more data in pending buffer */
+		if (slot->vsp_uart_pending_len > 0) {
+			/* More data available - schedule immediately */
+			k_work_schedule(&vsp_uart_forward_work, K_NO_WAIT);
+		}
+		/* If no pending data, don't schedule - wait for UART ISR to trigger when new data arrives */
 	}
 }
 
@@ -1723,6 +1728,15 @@ static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn)
 bool at_ble_is_vsp_mode_active(void)
 {
 	return (conn_slot_find_vsp_active() != NULL);
+}
+
+void at_ble_vsp_trigger_uart_forward(void)
+{
+	/* Trigger VSP UART forward handler when new data arrives */
+	/* This is called from UART ISR when VSP mode is active */
+	if (at_ble_is_vsp_mode_active()) {
+		k_work_schedule(&vsp_uart_forward_work, K_NO_WAIT);
+	}
 }
 
 /* GATT read callback */
@@ -2005,7 +2019,7 @@ static void process_gatt_write_result_work(struct k_work *work)
 
 	slot->write_in_progress = false;
 
-	/* If in VSP mode and there's more pending data, trigger another write */
+	/* If in VSP mode and there's more pending data, trigger another write immediately */
 	if (slot->vsp_mode_active && slot->vsp_uart_pending_offset < slot->vsp_uart_pending_len) {
 		k_work_schedule(&vsp_uart_forward_work, K_NO_WAIT);
 	}
