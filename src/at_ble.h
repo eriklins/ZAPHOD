@@ -89,6 +89,8 @@ int at_ble_adv_clear(bool is_scan_response, bool clear_both);
 int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms);
 int at_ble_adv_stop(void);
 int at_ble_adv_restart(void);
+int at_ble_adv_save(bool is_scan_response, bool save_both);
+int at_ble_adv_load(bool is_scan_response, bool load_both);
 
 #endif /* AT_BLE_H__ */
 

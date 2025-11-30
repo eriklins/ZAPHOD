@@ -4196,3 +4196,250 @@ int at_ble_adv_restart(void)
 	return at_ble_adv_start(last_adv_type, last_adv_interval_ms);
 }
 
+/* Serialize advertisement data to binary format */
+/* Format: [count:uint8][element0][element1]... where each element is [type:uint8][data_len:uint8][data:data_len bytes] */
+static int adv_serialize(const struct adv_element *elements, size_t count, uint8_t *buffer, size_t buffer_size, size_t *out_len)
+{
+	if (elements == NULL || buffer == NULL || out_len == NULL) {
+		return -EINVAL;
+	}
+
+	if (count > AT_BLE_MAX_ADV_ELEMENTS) {
+		return -EINVAL;
+	}
+
+	size_t pos = 0;
+
+	/* Write count */
+	if (pos >= buffer_size) {
+		return -ENOSPC;
+	}
+	buffer[pos++] = (uint8_t)count;
+
+	/* Write each element */
+	for (size_t i = 0; i < count; i++) {
+		/* Check space for type and data_len */
+		if (pos + 2 > buffer_size) {
+			return -ENOSPC;
+		}
+
+		buffer[pos++] = elements[i].type;
+		buffer[pos++] = elements[i].data_len;
+
+		/* Check space for data */
+		if (pos + elements[i].data_len > buffer_size) {
+			return -ENOSPC;
+		}
+
+		/* Copy data */
+		if (elements[i].data_len > 0) {
+			memcpy(&buffer[pos], elements[i].data, elements[i].data_len);
+			pos += elements[i].data_len;
+		}
+	}
+
+	*out_len = pos;
+	return 0;
+}
+
+/* Deserialize advertisement data from binary format */
+static int adv_deserialize(const uint8_t *buffer, size_t buffer_len, struct adv_element *elements, size_t max_elements, size_t *out_count)
+{
+	if (buffer == NULL || elements == NULL || out_count == NULL) {
+		return -EINVAL;
+	}
+
+	if (buffer_len == 0) {
+		*out_count = 0;
+		return 0;
+	}
+
+	size_t pos = 0;
+
+	/* Read count */
+	if (pos >= buffer_len) {
+		return -EINVAL;
+	}
+	uint8_t count = buffer[pos++];
+
+	if (count > max_elements) {
+		return -EINVAL;
+	}
+
+	/* Read each element */
+	for (size_t i = 0; i < count; i++) {
+		/* Check space for type and data_len */
+		if (pos + 2 > buffer_len) {
+			return -EINVAL;
+		}
+
+		elements[i].type = buffer[pos++];
+		elements[i].data_len = buffer[pos++];
+
+		/* Validate data_len */
+		if (elements[i].data_len > AT_BLE_MAX_ADV_ELEMENT_DATA_LEN) {
+			return -EINVAL;
+		}
+
+		/* Check space for data */
+		if (pos + elements[i].data_len > buffer_len) {
+			return -EINVAL;
+		}
+
+		/* Copy data */
+		if (elements[i].data_len > 0) {
+			memcpy(elements[i].data, &buffer[pos], elements[i].data_len);
+			pos += elements[i].data_len;
+		} else {
+			/* Zero-length data */
+			memset(elements[i].data, 0, sizeof(elements[i].data));
+		}
+	}
+
+	*out_count = count;
+	return 0;
+}
+
+int at_ble_adv_save(bool is_scan_response, bool save_both)
+{
+	/* Buffer size: 1 (count) + 31 (max legacy AD data) + overhead = 48 bytes */
+	/* Legacy advertising max: 31 bytes. Extended advertising (254 bytes) not yet supported. */
+	uint8_t buffer[48];
+	size_t buffer_len = 0;
+	int err;
+	char setting_name[32];
+
+	if (save_both) {
+		/* Save advertisement data */
+		err = adv_serialize(adv_data, adv_data_count, buffer, sizeof(buffer), &buffer_len);
+		if (err != 0) {
+			return err;
+		}
+
+		snprintf(setting_name, sizeof(setting_name), "at/adv_data");
+		err = settings_save_one(setting_name, buffer, buffer_len);
+		if (err < 0) {
+			return err;
+		}
+
+		/* Save scan response data */
+		err = adv_serialize(scan_data, scan_data_count, buffer, sizeof(buffer), &buffer_len);
+		if (err != 0) {
+			return err;
+		}
+
+		snprintf(setting_name, sizeof(setting_name), "at/scan_data");
+		err = settings_save_one(setting_name, buffer, buffer_len);
+		if (err < 0) {
+			return err;
+		}
+	} else {
+		/* Save only the specified report type */
+		const struct adv_element *elements;
+		size_t count;
+
+		if (is_scan_response) {
+			elements = scan_data;
+			count = scan_data_count;
+			snprintf(setting_name, sizeof(setting_name), "at/scan_data");
+		} else {
+			elements = adv_data;
+			count = adv_data_count;
+			snprintf(setting_name, sizeof(setting_name), "at/adv_data");
+		}
+
+		err = adv_serialize(elements, count, buffer, sizeof(buffer), &buffer_len);
+		if (err != 0) {
+			return err;
+		}
+
+		err = settings_save_one(setting_name, buffer, buffer_len);
+		if (err < 0) {
+			return err;
+		}
+	}
+
+	return 0;
+}
+
+int at_ble_adv_load(bool is_scan_response, bool load_both)
+{
+	/* Buffer size: 1 (count) + 254 (max extended AD data) + safety margin = 512 bytes */
+	/* Legacy advertising max: 31 bytes, Extended advertising max: 254 bytes */
+	uint8_t buffer[512];
+	ssize_t len;
+	int err;
+	char setting_name[32];
+	size_t count;
+
+	if (load_both) {
+		/* Load advertisement data */
+		snprintf(setting_name, sizeof(setting_name), "at/adv_data");
+		len = settings_load_one(setting_name, buffer, sizeof(buffer));
+		if (len > 0) {
+			err = adv_deserialize(buffer, (size_t)len, adv_data, AT_BLE_MAX_ADV_ELEMENTS, &count);
+			if (err != 0) {
+				return err;
+			}
+			adv_data_count = count;
+		} else if (len < 0) {
+			/* Error loading (not just not found) */
+			return (int)len;
+		} else {
+			/* Not found - clear data */
+			adv_data_count = 0;
+			memset(adv_data, 0, sizeof(adv_data));
+		}
+
+		/* Load scan response data */
+		snprintf(setting_name, sizeof(setting_name), "at/scan_data");
+		len = settings_load_one(setting_name, buffer, sizeof(buffer));
+		if (len > 0) {
+			err = adv_deserialize(buffer, (size_t)len, scan_data, AT_BLE_MAX_ADV_ELEMENTS, &count);
+			if (err != 0) {
+				return err;
+			}
+			scan_data_count = count;
+		} else if (len < 0) {
+			/* Error loading (not just not found) */
+			return (int)len;
+		} else {
+			/* Not found - clear data */
+			scan_data_count = 0;
+			memset(scan_data, 0, sizeof(scan_data));
+		}
+	} else {
+		/* Load only the specified report type */
+		struct adv_element *elements;
+		size_t *count_ptr;
+
+		if (is_scan_response) {
+			elements = scan_data;
+			count_ptr = &scan_data_count;
+			snprintf(setting_name, sizeof(setting_name), "at/scan_data");
+		} else {
+			elements = adv_data;
+			count_ptr = &adv_data_count;
+			snprintf(setting_name, sizeof(setting_name), "at/adv_data");
+		}
+
+		len = settings_load_one(setting_name, buffer, sizeof(buffer));
+		if (len > 0) {
+			err = adv_deserialize(buffer, (size_t)len, elements, AT_BLE_MAX_ADV_ELEMENTS, &count);
+			if (err != 0) {
+				return err;
+			}
+			*count_ptr = count;
+		} else if (len < 0) {
+			/* Error loading (not just not found) */
+			return (int)len;
+		} else {
+			/* Not found - clear data */
+			*count_ptr = 0;
+			memset(elements, 0, sizeof(*elements) * AT_BLE_MAX_ADV_ELEMENTS);
+		}
+	}
+
+	return 0;
+}
+

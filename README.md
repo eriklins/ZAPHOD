@@ -433,6 +433,30 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Returns `ERROR` if no previous advertising parameters are available (e.g., if `AT+ADVSTART` was never called)
   - This command is useful after modifying advertisement data with `AT+ADVCHANGE` to apply the changes without needing to remember the previous type and interval
   - Example: `AT+ADVRESTART` stops and restarts advertising with the previous type and interval
+- `AT+ADVSAVE [rpt=<adv|scn>]` - Save advertisement and/or scan response data to non-volatile storage
+  - `rpt=<adv|scn>` - Optional report type to save (if omitted, saves both)
+    - `adv` - Save only advertisement data
+    - `scn` - Save only scan response data
+    - If omitted, saves both advertisement and scan response data
+  - Returns `OK` if the data was successfully saved
+  - Returns `ERROR` on failure (e.g., storage error, data too large)
+  - The saved data persists across power cycles and can be loaded with `AT+ADVLOAD`
+  - Data is stored in binary format for efficiency
+  - Example: `AT+ADVSAVE` saves both advertisement and scan response data
+  - Example: `AT+ADVSAVE rpt=adv` saves only advertisement data
+  - Example: `AT+ADVSAVE rpt=scn` saves only scan response data
+- `AT+ADVLOAD [rpt=<adv|scn>]` - Load advertisement and/or scan response data from non-volatile storage
+  - `rpt=<adv|scn>` - Optional report type to load (if omitted, loads both)
+    - `adv` - Load only advertisement data
+    - `scn` - Load only scan response data
+    - If omitted, loads both advertisement and scan response data
+  - Returns `OK` if the data was successfully loaded
+  - Returns `ERROR` if the saved data was not found or if deserialization failed
+  - Loaded data replaces the current in-memory advertisement/scan response data
+  - If saved data is not found, the respective data is cleared (set to empty)
+  - Example: `AT+ADVLOAD` loads both advertisement and scan response data
+  - Example: `AT+ADVLOAD rpt=adv` loads only advertisement data
+  - Example: `AT+ADVLOAD rpt=scn` loads only scan response data
 
 #### GATT Server Commands
 

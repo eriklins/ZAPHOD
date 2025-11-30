@@ -1347,6 +1347,212 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+ADVSAVE (save advertisement/scan response data to non-volatile storage) */
+	if (strncmp(normalized, "AT+ADVSAVE", 10) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+ADVSAVE" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "ADVSAVE", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Require space before parameters (if parameters are present) */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+ADVSAVE" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Default values */
+		bool is_scan_response = false; /* Default: adv */
+		bool save_both = true; /* Default: save both if no rpt specified */
+
+		/* Parse key=value pairs */
+		if (*param_str != '\0') {
+			/* Parse rpt= parameter (case insensitive) */
+			if (strncasecmp_local(param_str, "rpt=", 4) == 0) {
+				param_str += 4;
+				/* Find the end of the value (comma or whitespace) */
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 8) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char value_buf[8];
+				memcpy(value_buf, value_start, value_len);
+				value_buf[value_len] = '\0';
+				/* Convert to lowercase */
+				for (size_t i = 0; i < value_len; i++) {
+					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+				}
+				if (strcmp(value_buf, "adv") == 0) {
+					is_scan_response = false;
+					save_both = false;
+				} else if (strcmp(value_buf, "scn") == 0) {
+					is_scan_response = true;
+					save_both = false;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				param_str = value_end;
+
+				/* Check for any remaining parameters */
+				while (*param_str == ' ' || *param_str == '\t') {
+					param_str++;
+				}
+				if (*param_str != '\0') {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		/* Call BLE function to save data */
+		int err = at_ble_adv_save(is_scan_response, save_both);
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+ADVLOAD (load advertisement/scan response data from non-volatile storage) */
+	if (strncmp(normalized, "AT+ADVLOAD", 10) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+ADVLOAD" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "ADVLOAD", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Require space before parameters (if parameters are present) */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+ADVLOAD" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Default values */
+		bool is_scan_response = false; /* Default: adv */
+		bool load_both = true; /* Default: load both if no rpt specified */
+
+		/* Parse key=value pairs */
+		if (*param_str != '\0') {
+			/* Parse rpt= parameter (case insensitive) */
+			if (strncasecmp_local(param_str, "rpt=", 4) == 0) {
+				param_str += 4;
+				/* Find the end of the value (comma or whitespace) */
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 8) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char value_buf[8];
+				memcpy(value_buf, value_start, value_len);
+				value_buf[value_len] = '\0';
+				/* Convert to lowercase */
+				for (size_t i = 0; i < value_len; i++) {
+					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+				}
+				if (strcmp(value_buf, "adv") == 0) {
+					is_scan_response = false;
+					load_both = false;
+				} else if (strcmp(value_buf, "scn") == 0) {
+					is_scan_response = true;
+					load_both = false;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				param_str = value_end;
+
+				/* Check for any remaining parameters */
+				while (*param_str == ' ' || *param_str == '\t') {
+					param_str++;
+				}
+				if (*param_str != '\0') {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		/* Call BLE function to load data */
+		int err = at_ble_adv_load(is_scan_response, load_both);
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
 	/* Check for AT+SCANFILTERX (clear all filters) - must check before AT+SCANFILTER */
 	if (strcmp(normalized, "AT+SCANFILTERX") == 0) {
 		int ret = at_ble_filter_clear_all();
@@ -3706,6 +3912,8 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+ADVSTART type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>");
 		at_uart_send_line("  AT+ADVSTOP");
 		at_uart_send_line("  AT+ADVRESTART");
+		at_uart_send_line("  AT+ADVSAVE [rpt=<adv|scn>]");
+		at_uart_send_line("  AT+ADVLOAD [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+REQMTU id=<n>");
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");
