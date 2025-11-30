@@ -1870,6 +1870,17 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+GATTSREG (register composed GATT services) */
+	if (strcmp(normalized, "AT+GATTSREG") == 0) {
+		int ret = at_ble_gatts_register();
+		if (ret < 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
 	/* Check for AT+SCANFILTERX (clear all filters) - must check before AT+SCANFILTER */
 	if (strcmp(normalized, "AT+SCANFILTERX") == 0) {
 		int ret = at_ble_filter_clear_all();

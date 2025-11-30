@@ -33,6 +33,13 @@
 
 #define AT_BLE_SCAN_TIMEOUT_MS_PER_SEC 1000
 
+/* Static UUID constants for GATT attribute types (must persist for lifetime of program) */
+/* These are needed because BT_UUID_GATT_* macros create compound literals (temporary stack objects) */
+/* which become invalid after the function returns, causing hangs when BLE stack accesses them later */
+static const struct bt_uuid_16 gatt_primary_uuid = BT_UUID_INIT_16(BT_UUID_GATT_PRIMARY_VAL);
+static const struct bt_uuid_16 gatt_chrc_uuid = BT_UUID_INIT_16(BT_UUID_GATT_CHRC_VAL);
+static const struct bt_uuid_16 gatt_ccc_uuid = BT_UUID_INIT_16(BT_UUID_GATT_CCC_VAL);
+
 #ifndef AT_BLE_MAX_GATT_SERVICES
 #define AT_BLE_MAX_GATT_SERVICES 16
 #endif
@@ -117,6 +124,12 @@ struct gatt_server_service {
 	uint16_t char_count;             /* Number of characteristics */
 	bool registered;                 /* Is this service registered? */
 	struct bt_gatt_service *bt_service; /* Zephyr service structure (after registration) */
+	/* UUID storage for registration (dynamically allocated) */
+	union {
+		struct bt_uuid_16 *uuid_16;
+		struct bt_uuid_128 *uuid_128;
+	} bt_uuid_storage;
+	struct gatt_server_uuid_storage *char_uuid_storage; /* UUID storage for chars/descs */
 };
 
 struct at_gatt_subscription {
@@ -4808,7 +4821,8 @@ static void gatt_server_free_service(struct gatt_server_service *svc)
 }
 
 /* Free all composed GATT server data */
-static void gatt_server_free_all(void)
+/* Note: This function is prepared for future use (unregister/cleanup) */
+__attribute__((unused)) static void gatt_server_free_all(void)
 {
 	struct gatt_server_service *svc = gatt_server_services;
 	while (svc != NULL) {
@@ -4980,11 +4994,550 @@ int at_ble_gatts_add_desc(uint16_t svc_index, uint16_t char_index, const char *u
 	return 0;
 }
 
+/* ============================================================================
+ * GATT Server Registration Functions
+ * ============================================================================ */
+
+/* Convert at_ble_uuid to bt_uuid and store in service structure */
+static int gatt_server_convert_uuid(const struct at_ble_uuid *src, struct gatt_server_service *svc)
+{
+	if (src == NULL || svc == NULL) {
+		return -EINVAL;
+	}
+
+	if (src->type == AT_BLE_UUID_TYPE_16) {
+		/* Allocate 16-bit UUID */
+		struct bt_uuid_16 *uuid = malloc(sizeof(struct bt_uuid_16));
+		if (uuid == NULL) {
+			return -ENOMEM;
+		}
+		/* Initialize 16-bit UUID */
+		uuid->uuid.type = BT_UUID_TYPE_16;
+		uuid->val = src->u16;
+		svc->bt_uuid_storage.uuid_16 = uuid;
+	} else if (src->type == AT_BLE_UUID_TYPE_128) {
+		/* Allocate 128-bit UUID */
+		struct bt_uuid_128 *uuid = malloc(sizeof(struct bt_uuid_128));
+		if (uuid == NULL) {
+			return -ENOMEM;
+		}
+		/* Initialize 128-bit UUID */
+		uuid->uuid.type = BT_UUID_TYPE_128;
+		/* Zephyr stores 128-bit UUIDs in little-endian format */
+		/* gatt_server_parse_uuid() stores bytes in normal order (index 0 = first byte) */
+		/* but Zephyr expects them in reverse order (like at_ble_uuid_parse_hex does) */
+		/* So we need to reverse the byte order when copying */
+		for (int i = 0; i < 16; i++) {
+			uuid->val[i] = src->u128[15 - i];
+		}
+		svc->bt_uuid_storage.uuid_128 = uuid;
+	} else {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+/* Get bt_uuid pointer from service */
+static const struct bt_uuid *gatt_server_get_bt_uuid(const struct gatt_server_service *svc)
+{
+	if (svc == NULL) {
+		return NULL;
+	}
+	if (svc->uuid.type == AT_BLE_UUID_TYPE_16) {
+		return &svc->bt_uuid_storage.uuid_16->uuid;
+	} else if (svc->uuid.type == AT_BLE_UUID_TYPE_128) {
+		return &svc->bt_uuid_storage.uuid_128->uuid;
+	}
+	return NULL;
+}
+
+/* UUID storage for characteristics/descriptors (linked list) */
+struct gatt_server_uuid_storage {
+	struct gatt_server_uuid_storage *next;
+	union {
+		struct bt_uuid_16 uuid_16;
+		struct bt_uuid_128 uuid_128;
+	} u;
+	enum at_ble_uuid_type type;
+};
+
+/* Convert at_ble_uuid to bt_uuid for characteristic/descriptor */
+/* Note: UUIDs are stored in a linked list and must be freed after unregistration */
+static int gatt_server_convert_char_uuid(const struct at_ble_uuid *src, const struct bt_uuid **dst,
+					 struct gatt_server_uuid_storage **storage_list)
+{
+	if (src == NULL || dst == NULL || storage_list == NULL) {
+		return -EINVAL;
+	}
+
+	struct gatt_server_uuid_storage *storage = malloc(sizeof(struct gatt_server_uuid_storage));
+	if (storage == NULL) {
+		return -ENOMEM;
+	}
+
+	if (src->type == AT_BLE_UUID_TYPE_16) {
+		/* Initialize 16-bit UUID */
+		storage->u.uuid_16.uuid.type = BT_UUID_TYPE_16;
+		storage->u.uuid_16.val = src->u16;
+		*dst = &storage->u.uuid_16.uuid;
+		storage->type = AT_BLE_UUID_TYPE_16;
+	} else if (src->type == AT_BLE_UUID_TYPE_128) {
+		/* Initialize 128-bit UUID */
+		storage->u.uuid_128.uuid.type = BT_UUID_TYPE_128;
+		/* gatt_server_parse_uuid() stores bytes in normal order (index 0 = first byte) */
+		/* but Zephyr expects them in reverse order (like at_ble_uuid_parse_hex does) */
+		/* So we need to reverse the byte order when copying */
+		for (int i = 0; i < 16; i++) {
+			storage->u.uuid_128.val[i] = src->u128[15 - i];
+		}
+		*dst = &storage->u.uuid_128.uuid;
+		storage->type = AT_BLE_UUID_TYPE_128;
+	} else {
+		free(storage);
+		return -EINVAL;
+	}
+
+	/* Add to storage list */
+	storage->next = *storage_list;
+	*storage_list = storage;
+
+	return 0;
+}
+
+/* Characteristic read callback */
+static ssize_t gatt_char_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				  void *buf, uint16_t len, uint16_t offset)
+{
+	ARG_UNUSED(conn);
+	struct gatt_server_char *ch = (struct gatt_server_char *)attr->user_data;
+
+	if (ch == NULL || ch->value_data == NULL) {
+		return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+	}
+
+	if (offset >= ch->value_len) {
+		return 0; /* End of data */
+	}
+
+	size_t to_copy = len;
+	if (offset + to_copy > ch->value_len) {
+		to_copy = ch->value_len - offset;
+	}
+
+	memcpy(buf, &ch->value_data[offset], to_copy);
+	return to_copy;
+}
+
+/* Characteristic write callback */
+static ssize_t gatt_char_write_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				  const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(flags);
+	struct gatt_server_char *ch = (struct gatt_server_char *)attr->user_data;
+
+	if (ch == NULL || ch->value_data == NULL) {
+		return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+	}
+
+	if (offset + len > ch->value_len) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+
+	memcpy(&ch->value_data[offset], buf, len);
+	return len;
+}
+
+/* Descriptor read callback */
+static ssize_t gatt_desc_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				  void *buf, uint16_t len, uint16_t offset)
+{
+	ARG_UNUSED(conn);
+	struct gatt_server_desc *desc = (struct gatt_server_desc *)attr->user_data;
+
+	if (desc == NULL || desc->value_data == NULL) {
+		return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+	}
+
+	if (offset >= desc->value_len) {
+		return 0; /* End of data */
+	}
+
+	size_t to_copy = len;
+	if (offset + to_copy > desc->value_len) {
+		to_copy = desc->value_len - offset;
+	}
+
+	memcpy(buf, &desc->value_data[offset], to_copy);
+	return to_copy;
+}
+
+/* Descriptor write callback */
+static ssize_t gatt_desc_write_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				   const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(flags);
+	struct gatt_server_desc *desc = (struct gatt_server_desc *)attr->user_data;
+
+	if (desc == NULL || desc->value_data == NULL) {
+		return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+	}
+
+	if (offset + len > desc->value_len) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+
+	memcpy(&desc->value_data[offset], buf, len);
+	return len;
+}
+
+/* CCCD changed callback */
+static void gatt_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	ARG_UNUSED(value);
+	/* TODO: Track subscription state if needed for notifications/indications */
+	/* value: 0 = disabled, 1 = notifications, 2 = indications */
+}
+
+/* Free CCCD structures from attribute array */
+static void gatt_server_free_ccc_structures(struct bt_gatt_attr *attrs, size_t attr_count)
+{
+	if (attrs == NULL) {
+		return;
+	}
+
+	for (size_t i = 0; i < attr_count; i++) {
+		if (attrs[i].uuid != NULL && bt_uuid_cmp(attrs[i].uuid, (const struct bt_uuid *)&gatt_ccc_uuid) == 0) {
+			/* This is a CCCD attribute, free its user_data structure */
+			/* Note: cfg is an embedded array, not a pointer, so we only free the structure */
+			struct bt_gatt_ccc_managed_user_data *ccc_data = 
+				(struct bt_gatt_ccc_managed_user_data *)attrs[i].user_data;
+			if (ccc_data != NULL) {
+				free(ccc_data);
+			}
+		}
+	}
+}
+
+/* Calculate total attribute count for a service */
+static size_t gatt_server_calculate_attr_count(struct gatt_server_service *svc)
+{
+	if (svc == NULL) {
+		return 0;
+	}
+
+	/* Primary service declaration: 1 attribute */
+	size_t count = 1;
+
+	/* For each characteristic */
+	struct gatt_server_char *ch = svc->characteristics;
+	while (ch != NULL) {
+		/* BT_GATT_CHARACTERISTIC creates 2 attributes: declaration + value */
+		count += 2;
+		/* CCCD descriptor: 1 attribute (if notify or indicate) */
+		if (ch->properties & (BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_INDICATE)) {
+			count++;
+		}
+		/* Custom descriptors */
+		struct gatt_server_desc *desc = ch->descriptors;
+		while (desc != NULL) {
+			count++;
+			desc = desc->next;
+		}
+		ch = ch->next;
+	}
+
+	return count;
+}
+
+/* Build attribute array for a service */
+static int gatt_server_build_attr_array(struct gatt_server_service *svc, struct bt_gatt_attr **attrs_out, size_t *attr_count_out)
+{
+	if (svc == NULL || attrs_out == NULL || attr_count_out == NULL) {
+		return -EINVAL;
+	}
+
+	/* Calculate attribute count */
+	size_t attr_count = gatt_server_calculate_attr_count(svc);
+	if (attr_count == 0) {
+		return -EINVAL;
+	}
+
+	/* Allocate attribute array */
+	struct bt_gatt_attr *attrs = malloc(sizeof(struct bt_gatt_attr) * attr_count);
+	if (attrs == NULL) {
+		return -ENOMEM;
+	}
+
+	memset(attrs, 0, sizeof(struct bt_gatt_attr) * attr_count);
+
+	size_t attr_idx = 0;
+	const struct bt_uuid *svc_uuid = gatt_server_get_bt_uuid(svc);
+	if (svc_uuid == NULL) {
+		free(attrs);
+		return -EINVAL;
+	}
+
+	/* Initialize UUID storage list */
+	svc->char_uuid_storage = NULL;
+
+	/* Primary service declaration */
+	/* bt_gatt_attr_read_service expects user_data to be a pointer to const struct bt_uuid */
+	/* (not a bt_gatt_service_val pointer) */
+	attrs[attr_idx].uuid = (const struct bt_uuid *)&gatt_primary_uuid;
+	attrs[attr_idx].perm = BT_GATT_PERM_READ;
+	/* Primary service declaration must use bt_gatt_attr_read_service */
+	attrs[attr_idx].read = bt_gatt_attr_read_service;
+	attrs[attr_idx].write = NULL;
+	/* user_data must point directly to the service UUID, not to a bt_gatt_service_val */
+	attrs[attr_idx].user_data = (void *)svc_uuid;
+	attrs[attr_idx].handle = 0; /* Will be assigned by stack */
+	attr_idx++;
+
+	/* For each characteristic */
+	struct gatt_server_char *ch = svc->characteristics;
+	while (ch != NULL) {
+		/* Convert characteristic UUID */
+		const struct bt_uuid *char_uuid;
+		int err = gatt_server_convert_char_uuid(&ch->uuid, &char_uuid, &svc->char_uuid_storage);
+		if (err != 0) {
+			/* Free already allocated UUIDs and attributes */
+			free(attrs);
+			return err;
+		}
+
+		/* Determine permissions based on properties */
+		uint8_t perm = 0;
+		if (ch->properties & BT_GATT_CHRC_READ) {
+			perm |= BT_GATT_PERM_READ;
+		}
+		if (ch->properties & BT_GATT_CHRC_WRITE) {
+			perm |= BT_GATT_PERM_WRITE;
+		}
+		if (ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP) {
+			perm |= BT_GATT_PERM_WRITE;
+		}
+
+		/* Characteristic declaration */
+		/* Allocate bt_gatt_chrc structure */
+		struct bt_gatt_chrc *chrc = malloc(sizeof(struct bt_gatt_chrc));
+		if (chrc == NULL) {
+			free(attrs);
+			return -ENOMEM;
+		}
+		memset(chrc, 0, sizeof(struct bt_gatt_chrc));
+		chrc->uuid = char_uuid;
+		chrc->value_handle = 0; /* Will be set by stack */
+		chrc->properties = ch->properties;
+
+		attrs[attr_idx].uuid = (const struct bt_uuid *)&gatt_chrc_uuid;
+		attrs[attr_idx].perm = BT_GATT_PERM_READ;
+		/* Characteristic declaration must use bt_gatt_attr_read_chrc */
+		attrs[attr_idx].read = bt_gatt_attr_read_chrc;
+		attrs[attr_idx].write = NULL;
+		attrs[attr_idx].user_data = chrc;
+		attrs[attr_idx].handle = 0;
+		attr_idx++;
+
+		/* Characteristic value */
+		attrs[attr_idx].uuid = char_uuid;
+		attrs[attr_idx].perm = perm;
+		attrs[attr_idx].read = (ch->properties & BT_GATT_CHRC_READ) ? gatt_char_read_cb : NULL;
+		attrs[attr_idx].write = ((ch->properties & BT_GATT_CHRC_WRITE) || (ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP)) ? gatt_char_write_cb : NULL;
+		attrs[attr_idx].user_data = ch;
+		attrs[attr_idx].handle = 0;
+		attr_idx++;
+
+		/* CCCD descriptor (if notify or indicate) */
+		if (ch->properties & (BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_INDICATE)) {
+			/* Allocate CCCD managed user data structure */
+			/* Note: cfg is an embedded array in the structure, not a pointer */
+			struct bt_gatt_ccc_managed_user_data *ccc_data = malloc(sizeof(struct bt_gatt_ccc_managed_user_data));
+			if (ccc_data == NULL) {
+				free(attrs);
+				return -ENOMEM;
+			}
+			memset(ccc_data, 0, sizeof(struct bt_gatt_ccc_managed_user_data));
+
+			/* Initialize CCCD structure */
+			/* cfg is already part of the structure as an array, just initialize it */
+			ccc_data->value = 0;
+			ccc_data->cfg_changed = gatt_ccc_cfg_changed;
+			ccc_data->cfg_write = NULL; /* Optional, not needed */
+			ccc_data->cfg_match = NULL; /* Optional, not needed */
+
+			attrs[attr_idx].uuid = (const struct bt_uuid *)&gatt_ccc_uuid;
+			attrs[attr_idx].perm = BT_GATT_PERM_READ | BT_GATT_PERM_WRITE;
+			/* CCCD attributes must use bt_gatt_attr_read_ccc and bt_gatt_attr_write_ccc */
+			/* These are the standard Zephyr callbacks for managed CCCD attributes */
+			attrs[attr_idx].read = bt_gatt_attr_read_ccc;
+			attrs[attr_idx].write = bt_gatt_attr_write_ccc;
+			/* CCCD user_data points to managed user data structure */
+			attrs[attr_idx].user_data = ccc_data;
+			attrs[attr_idx].handle = 0;
+			attr_idx++;
+		}
+
+		/* Custom descriptors */
+		struct gatt_server_desc *desc = ch->descriptors;
+		while (desc != NULL) {
+		/* Convert descriptor UUID */
+		const struct bt_uuid *desc_uuid;
+		err = gatt_server_convert_char_uuid(&desc->uuid, &desc_uuid, &svc->char_uuid_storage);
+		if (err != 0) {
+			/* Free already allocated UUIDs and attributes */
+			/* Free CCCD structures before freeing attribute array */
+			gatt_server_free_ccc_structures(attrs, attr_idx);
+			free(attrs);
+			return err;
+		}
+
+			/* Descriptor */
+			attrs[attr_idx].uuid = desc_uuid;
+			attrs[attr_idx].perm = BT_GATT_PERM_READ | BT_GATT_PERM_WRITE;
+			attrs[attr_idx].read = gatt_desc_read_cb;
+			attrs[attr_idx].write = gatt_desc_write_cb;
+			attrs[attr_idx].user_data = desc;
+			attrs[attr_idx].handle = 0;
+			attr_idx++;
+
+			desc = desc->next;
+		}
+
+		ch = ch->next;
+	}
+
+	*attrs_out = attrs;
+	*attr_count_out = attr_idx;
+	return 0;
+}
+
+/* Free UUID storage for a service */
+static void gatt_server_free_uuid_storage(struct gatt_server_service *svc)
+{
+	if (svc == NULL) {
+		return;
+	}
+
+	/* Free service UUID */
+	if (svc->uuid.type == AT_BLE_UUID_TYPE_16 && svc->bt_uuid_storage.uuid_16 != NULL) {
+		free(svc->bt_uuid_storage.uuid_16);
+		svc->bt_uuid_storage.uuid_16 = NULL;
+	} else if (svc->uuid.type == AT_BLE_UUID_TYPE_128 && svc->bt_uuid_storage.uuid_128 != NULL) {
+		free(svc->bt_uuid_storage.uuid_128);
+		svc->bt_uuid_storage.uuid_128 = NULL;
+	}
+
+	/* Free characteristic/descriptor UUID storage */
+	struct gatt_server_uuid_storage *storage = svc->char_uuid_storage;
+	while (storage != NULL) {
+		struct gatt_server_uuid_storage *next = storage->next;
+		free(storage);
+		storage = next;
+	}
+	svc->char_uuid_storage = NULL;
+}
+
 /* Public API: Register all composed GATT services */
 int at_ble_gatts_register(void)
 {
-	/* TODO: Implement registration - convert composition to Zephyr structures and register */
-	/* This is a placeholder - will be implemented in next step */
-	return -ENOSYS;
+	struct gatt_server_service *svc = gatt_server_services;
+	int first_err = 0;
+	int registered_count = 0;
+
+	/* Check if there are any services to register */
+	if (svc == NULL) {
+		return -ENOENT;
+	}
+
+	/* Check if any service is already registered */
+	while (svc != NULL) {
+		if (svc->registered) {
+			return -EALREADY;
+		}
+		svc = svc->next;
+	}
+
+	/* Convert UUIDs and build attribute arrays for all services */
+	svc = gatt_server_services;
+	while (svc != NULL) {
+		/* Convert service UUID */
+		int err = gatt_server_convert_uuid(&svc->uuid, svc);
+		if (err != 0) {
+			first_err = err;
+			goto cleanup;
+		}
+
+		/* Build attribute array */
+		struct bt_gatt_attr *attrs = NULL;
+		size_t attr_count = 0;
+		err = gatt_server_build_attr_array(svc, &attrs, &attr_count);
+		if (err != 0) {
+			first_err = err;
+			gatt_server_free_uuid_storage(svc);
+			goto cleanup;
+		}
+
+		/* Allocate bt_gatt_service structure */
+		struct bt_gatt_service *bt_svc = malloc(sizeof(struct bt_gatt_service));
+		if (bt_svc == NULL) {
+			/* Free CCCD structures before freeing attribute array */
+			gatt_server_free_ccc_structures(attrs, attr_count);
+			free(attrs);
+			first_err = -ENOMEM;
+			gatt_server_free_uuid_storage(svc);
+			goto cleanup;
+		}
+
+		/* Zero the structure to initialize internal fields (especially sys_snode_t node) */
+		memset(bt_svc, 0, sizeof(struct bt_gatt_service));
+		bt_svc->attrs = attrs;
+		bt_svc->attr_count = attr_count;
+
+		/* Register service */
+		err = bt_gatt_service_register(bt_svc);
+		if (err != 0) {
+			/* Free CCCD structures before freeing attribute array */
+			gatt_server_free_ccc_structures(attrs, attr_count);
+			free(attrs);
+			free(bt_svc);
+			first_err = err;
+			gatt_server_free_uuid_storage(svc);
+			goto cleanup;
+		}
+
+		/* Mark as registered */
+		svc->registered = true;
+		svc->bt_service = bt_svc;
+		registered_count++;
+
+		svc = svc->next;
+	}
+
+	return 0;
+
+cleanup:
+	/* Unregister all services that were successfully registered */
+	svc = gatt_server_services;
+	while (svc != NULL) {
+		if (svc->registered && svc->bt_service != NULL) {
+			bt_gatt_service_unregister(svc->bt_service);
+			/* Free CCCD structures before freeing attribute array */
+			if (svc->bt_service->attrs != NULL) {
+				gatt_server_free_ccc_structures(svc->bt_service->attrs, svc->bt_service->attr_count);
+				free(svc->bt_service->attrs);
+			}
+			free(svc->bt_service);
+			svc->bt_service = NULL;
+			svc->registered = false;
+		}
+		gatt_server_free_uuid_storage(svc);
+		svc = svc->next;
+	}
+
+	return first_err;
 }
 
