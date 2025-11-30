@@ -349,6 +349,8 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 #### Advertising Commands
 
+**Note on Flags AD Element**: The underlying BLE stack does **not** automatically add the Flags AD element (0x01) to advertisement data. If you need the Flags element (recommended for connectable advertising types like `ADV_IND` and `ADV_DIRECT_IND`), you must explicitly add it using `AT+ADVADD`. The Flags element indicates device discoverability and capabilities. For example, `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags indicating general discoverable mode with no BR/EDR support. This is especially important for compatibility with Android devices and other platforms that expect the Flags element in connectable advertisements.
+
 - `AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>][,fmt=<hex|asc>],data=<hex>|"<ascii>"` - Add an element to advertisement or scan response data
   - `rpt=<adv|scn>` - Report type (optional, default: `adv`)
     - `adv` - Add to advertisement data (default)
@@ -431,6 +433,9 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Returns `ERROR` if no previous advertising parameters are available (e.g., if `AT+ADVSTART` was never called)
   - This command is useful after modifying advertisement data with `AT+ADVCHANGE` to apply the changes without needing to remember the previous type and interval
   - Example: `AT+ADVRESTART` stops and restarts advertising with the previous type and interval
+
+#### GATT Server Commands
+
 
 ### Asynchronous Events
 
