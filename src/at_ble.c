@@ -2336,7 +2336,7 @@ static void gatt_send_summary(struct conn_slot *slot)
 		uint16_t char_local_idx = 0; /* Per-service characteristic index */
 
 		at_ble_uuid_to_string(&slot->services[svc_idx].uuid, uuid_str, sizeof(uuid_str));
-		snprintf(line, sizeof(line), "svc[%u] handles=0x%04X-0x%04X uuid=%s", svc_idx,
+		snprintf(line, sizeof(line), "svc[%u] handles=%u-%u uuid=%s", svc_idx,
 			 slot->services[svc_idx].start_handle, slot->services[svc_idx].end_handle,
 			 uuid_str);
 		at_uart_send_line(line);
@@ -2354,7 +2354,7 @@ static void gatt_send_summary(struct conn_slot *slot)
 			at_ble_uuid_to_string(&ch->uuid, uuid_str, sizeof(uuid_str));
 			format_gatt_props(ch->properties, props_str, sizeof(props_str));
 			snprintf(line, sizeof(line),
-				 "  char[%u] svc=%u handle=0x%04X value=0x%04X props=0x%02X (%s) uuid=%s",
+				 "  char[%u] svc=%u handle=%u value=%u props=0x%02X (%s) uuid=%s",
 				 char_local_idx, svc_idx, ch->decl_handle, ch->value_handle,
 				 ch->properties, props_str, uuid_str);
 			at_uart_send_line(line);
@@ -2368,7 +2368,7 @@ static void gatt_send_summary(struct conn_slot *slot)
 
 				at_ble_uuid_to_string(&desc->uuid, uuid_str, sizeof(uuid_str));
 				snprintf(line, sizeof(line),
-					 "    desc[%u] svc=%u char=%u handle=0x%04X uuid=%s",
+					 "    desc[%u] svc=%u char=%u handle=%u uuid=%s",
 					 desc_local_idx, svc_idx, char_local_idx,
 					 desc->handle, uuid_str);
 				at_uart_send_line(line);
