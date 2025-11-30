@@ -220,6 +220,10 @@ static size_t adv_data_count = 0;
 static struct adv_element scan_data[AT_BLE_MAX_ADV_ELEMENTS];
 static size_t scan_data_count = 0;
 
+/* Last advertising parameters for restart */
+static char last_adv_type[16] = "";
+static uint32_t last_adv_interval_ms = 0;
+
 /* Extract device name from advertisement data */
 static const char *extract_device_name(const struct bt_data *ad, size_t ad_len)
 {
@@ -2255,6 +2259,7 @@ static void adv_clear(bool is_scan_response)
 }
 
 /* Add element to advertisement or scan response data */
+/* Returns index of added element on success, negative on error */
 static int adv_add_element(bool is_scan_response, uint8_t type, const uint8_t *data, size_t data_len)
 {
 	struct adv_element *elements;
@@ -2281,15 +2286,18 @@ static int adv_add_element(bool is_scan_response, uint8_t type, const uint8_t *d
 		return -EINVAL;
 	}
 
+	/* Store index before incrementing */
+	size_t index = *count;
+
 	/* Add element */
-	elements[*count].type = type;
-	elements[*count].data_len = data_len;
+	elements[index].type = type;
+	elements[index].data_len = data_len;
 	if (data_len > 0 && data != NULL) {
-		memcpy(elements[*count].data, data, data_len);
+		memcpy(elements[index].data, data, data_len);
 	}
 
 	(*count)++;
-	return 0;
+	return (int)index;
 }
 
 static uint16_t gatt_char_range_end(const struct conn_slot *slot, uint16_t service_index,
@@ -3979,7 +3987,74 @@ int at_ble_req_phy(uint8_t slot_id, uint8_t phy)
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
 }
 
-int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const char *data_str)
+int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const char *data_str, size_t *out_index)
+{
+	uint8_t data_buf[AT_BLE_MAX_ADV_ELEMENT_DATA_LEN];
+	size_t data_len = 0;
+	int err;
+
+	if (fmt == NULL || data_str == NULL || out_index == NULL) {
+		return -EINVAL;
+	}
+
+	/* Parse data based on format */
+	if (strcmp(fmt, "hex") == 0) {
+		err = parse_hex_string(data_str, data_buf, &data_len, sizeof(data_buf));
+		if (err != 0) {
+			return err;
+		}
+	} else if (strcmp(fmt, "asc") == 0) {
+		err = parse_ascii_string(data_str, data_buf, &data_len, sizeof(data_buf));
+		if (err != 0) {
+			return err;
+		}
+	} else {
+		return -EINVAL; /* Invalid format */
+	}
+
+	/* Add element and get index */
+	int index = adv_add_element(is_scan_response, type, data_buf, data_len);
+	if (index < 0) {
+		return index; /* Error */
+	}
+
+	*out_index = (size_t)index;
+	return 0; /* Success */
+}
+
+/* Modify existing advertisement element by index */
+static int adv_change_element(bool is_scan_response, size_t index, const uint8_t *data, size_t data_len)
+{
+	struct adv_element *elements;
+	size_t *count;
+
+	if (is_scan_response) {
+		elements = scan_data;
+		count = &scan_data_count;
+	} else {
+		elements = adv_data;
+		count = &adv_data_count;
+	}
+
+	/* Validate index */
+	if (index >= *count) {
+		return -EINVAL; /* Index out of bounds */
+	}
+
+	/* Validate data length matches existing element */
+	if (data_len != elements[index].data_len) {
+		return -EINVAL; /* Data length mismatch */
+	}
+
+	/* Update data (type and length remain unchanged) */
+	if (data_len > 0 && data != NULL) {
+		memcpy(elements[index].data, data, data_len);
+	}
+
+	return 0;
+}
+
+int at_ble_adv_change(bool is_scan_response, size_t index, const char *fmt, const char *data_str)
 {
 	uint8_t data_buf[AT_BLE_MAX_ADV_ELEMENT_DATA_LEN];
 	size_t data_len = 0;
@@ -4004,8 +4079,8 @@ int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const c
 		return -EINVAL; /* Invalid format */
 	}
 
-	/* Add element */
-	return adv_add_element(is_scan_response, type, data_buf, data_len);
+	/* Change element */
+	return adv_change_element(is_scan_response, index, data_buf, data_len);
 }
 
 int at_ble_adv_clear(bool is_scan_response, bool clear_both)
@@ -4090,11 +4165,34 @@ int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms)
 		return err;
 	}
 
+	/* Store parameters for restart */
+	strncpy(last_adv_type, adv_type_str, sizeof(last_adv_type) - 1);
+	last_adv_type[sizeof(last_adv_type) - 1] = '\0';
+	last_adv_interval_ms = interval_ms;
+
 	return 0;
 }
 
 int at_ble_adv_stop(void)
 {
 	return bt_le_adv_stop();
+}
+
+int at_ble_adv_restart(void)
+{
+	/* Check if we have stored parameters */
+	if (last_adv_type[0] == '\0' || last_adv_interval_ms == 0) {
+		return -EINVAL; /* No previous advertising parameters */
+	}
+
+	/* Stop current advertising (if any) */
+	int err = bt_le_adv_stop();
+	if (err != 0 && err != -EALREADY) {
+		/* Ignore -EALREADY (not advertising), but return other errors */
+		return err;
+	}
+
+	/* Restart with stored parameters */
+	return at_ble_adv_start(last_adv_type, last_adv_interval_ms);
 }
 

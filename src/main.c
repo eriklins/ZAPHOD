@@ -878,13 +878,17 @@ static void at_process_command(const char *cmd)
 		}
 
 		/* Call BLE function to add element */
-		int err = at_ble_adv_add(is_scan_response, ad_type, fmt, data_str);
+		size_t index;
+		int err = at_ble_adv_add(is_scan_response, ad_type, fmt, data_str, &index);
 		if (err != 0) {
 			at_uart_send_line("ERROR");
 			return;
 		}
 
-		at_uart_send_line("OK");
+		/* Return OK with index */
+		char response[32];
+		snprintf(response, sizeof(response), "OK,idx=%zu", index);
+		at_uart_send_line(response);
 		return;
 	}
 
@@ -1124,9 +1128,217 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+ADVCHANGE (modify advertisement/scan response element by index) */
+	if (strncmp(normalized, "AT+ADVCHANGE", 12) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+ADVCHANGE" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "ADVCHANGE", 9) == 0) {
+				param_str += 9;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Require space before parameters */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+ADVCHANGE" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Default values */
+		bool is_scan_response = false; /* Default: adv */
+		size_t index = 0;
+		bool has_index = false;
+		const char *fmt = "hex"; /* Default: hex */
+		const char *data_str = NULL;
+
+		/* Parse key=value pairs separated by commas */
+		while (*param_str != '\0') {
+			/* Skip leading spaces */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			/* Parse rpt= parameter (case insensitive) */
+			if (strncasecmp_local(param_str, "rpt=", 4) == 0) {
+				param_str += 4;
+				/* Find the end of the value (comma or whitespace) */
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 8) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char value_buf[8];
+				memcpy(value_buf, value_start, value_len);
+				value_buf[value_len] = '\0';
+				/* Convert to lowercase */
+				for (size_t i = 0; i < value_len; i++) {
+					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+				}
+				if (strcmp(value_buf, "adv") == 0) {
+					is_scan_response = false;
+				} else if (strcmp(value_buf, "scn") == 0) {
+					is_scan_response = true;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				param_str = value_end;
+			}
+			/* Parse idx= parameter */
+			else if (strncasecmp_local(param_str, "idx=", 4) == 0) {
+				param_str += 4;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > SIZE_MAX ||
+				    (*endptr != '\0' && *endptr != ',' &&
+				     !isspace((unsigned char)*endptr))) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				index = (size_t)val;
+				has_index = true;
+				param_str = endptr;
+			}
+			/* Parse fmt= parameter (case insensitive) */
+			else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
+				param_str += 4;
+				/* Find the end of the value */
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 8) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char value_buf[8];
+				memcpy(value_buf, value_start, value_len);
+				value_buf[value_len] = '\0';
+				/* Convert to lowercase */
+				for (size_t i = 0; i < value_len; i++) {
+					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+				}
+				if (strcmp(value_buf, "hex") == 0) {
+					fmt = "hex";
+				} else if (strcmp(value_buf, "asc") == 0) {
+					fmt = "asc";
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				param_str = value_end;
+			}
+			/* Parse data= parameter */
+			else if (strncasecmp_local(param_str, "data=", 5) == 0) {
+				param_str += 5;
+				/* Find the end of the value - could be quoted string or hex */
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				if (*value_start == '"') {
+					/* Quoted string - find closing quote */
+					value_end = strchr(value_start + 1, '"');
+					if (value_end == NULL) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+					value_end++; /* Include closing quote */
+				} else {
+					/* Hex string - find comma or whitespace */
+					while (*value_end != '\0' && *value_end != ',' &&
+					       !isspace((unsigned char)*value_end)) {
+						value_end++;
+					}
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 512) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				/* Allocate buffer for data string */
+				static char data_buf[512];
+				memcpy(data_buf, value_start, value_len);
+				data_buf[value_len] = '\0';
+				data_str = data_buf;
+				param_str = value_end;
+			}
+			/* Unknown parameter */
+			else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			/* Skip comma if present */
+			if (*param_str == ',') {
+				param_str++;
+			}
+		}
+
+		/* Validate required parameters */
+		if (!has_index || data_str == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Call BLE function to change element */
+		int err = at_ble_adv_change(is_scan_response, index, fmt, data_str);
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
 	/* Check for AT+ADVSTOP (stop advertising) */
 	if (strcmp(normalized, "AT+ADVSTOP") == 0) {
 		int err = at_ble_adv_stop();
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+		} else {
+			at_uart_send_line("OK");
+		}
+		return;
+	}
+
+	/* Check for AT+ADVRESTART (stop and restart advertising with previous parameters) */
+	if (strcmp(normalized, "AT+ADVRESTART") == 0) {
+		int err = at_ble_adv_restart();
 		if (err != 0) {
 			at_uart_send_line("ERROR");
 		} else {
@@ -3489,9 +3701,11 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+LECONX [id=<n>]");
 		at_uart_send_line("  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
 		at_uart_send_line("  AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>][,fmt=<hex|asc>],data=<hex>|\"<ascii>\"");
+		at_uart_send_line("  AT+ADVCHANGE rpt=<adv|scn>,idx=<n>[,fmt=<hex|asc>],data=<hex>|\"<ascii>\"");
 		at_uart_send_line("  AT+ADVCLR [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+ADVSTART type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>");
 		at_uart_send_line("  AT+ADVSTOP");
+		at_uart_send_line("  AT+ADVRESTART");
 		at_uart_send_line("  AT+REQMTU id=<n>");
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");

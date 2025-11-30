@@ -367,14 +367,31 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - For `fmt=hex` (default): ASCII hex string (e.g., `data=30313233` for bytes 0x30, 0x31, 0x32, 0x33)
     - For `fmt=asc`: ASCII string in double quotes (e.g., `data="MyDevice"`)
   - Multiple parameters are separated by commas
-  - Returns `OK` if the element was successfully added
+  - Returns `OK,idx=<n>` if the element was successfully added, where `<n>` is the 0-based index of the added element
   - Returns `ERROR` on invalid parameters, data too long, or buffer full
   - Can be called multiple times to build up advertisement and scan response data
   - Maximum 10 elements per report type (advertisement or scan response)
   - Maximum 253 bytes per element (extended advertising support)
-  - Example: `AT+ADVADD rpt=adv,ad=0x09,fmt=asc,data="MyDevice"` adds complete local name "MyDevice" to advertisement data
-  - Example: `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags (0x06 = general discoverable, no BR/EDR) to advertisement data
-  - Example: `AT+ADVADD rpt=scn,ad=0x09,fmt=asc,data="More Info"` adds complete local name "More Info" to scan response data
+  - The returned index can be used with `AT+ADVCHANGE` to modify the element later
+  - Example: `AT+ADVADD rpt=adv,ad=0x09,fmt=asc,data="MyDevice"` adds complete local name "MyDevice" to advertisement data and returns `OK,idx=0`
+  - Example: `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags (0x06 = general discoverable, no BR/EDR) to advertisement data and returns `OK,idx=1`
+  - Example: `AT+ADVADD rpt=scn,ad=0x09,fmt=asc,data="More Info"` adds complete local name "More Info" to scan response data and returns `OK,idx=0`
+- `AT+ADVCHANGE rpt=<adv|scn>,idx=<n>[,fmt=<hex|asc>],data=<hex>|"<ascii>"` - Modify an existing advertisement or scan response element by index
+  - `rpt=<adv|scn>` - Report type (mandatory)
+    - `adv` - Modify element in advertisement data
+    - `scn` - Modify element in scan response data
+  - `idx=<n>` - Element index (mandatory, 0-based, returned by `AT+ADVADD`)
+  - `fmt=<hex|asc>` - Data format (optional, default: `hex`)
+    - `hex` - Data is provided as a hex string (e.g., `data=30313233`)
+    - `asc` - Data is provided as an ASCII string in double quotes (e.g., `data="0123"`)
+  - `data=<hex>` or `data="<ascii>"` - New data payload (mandatory)
+    - **Important**: The data length must exactly match the original data length from `AT+ADVADD`
+    - The AD type and data length cannot be changed, only the data bytes
+  - Returns `OK` if the element was successfully modified
+  - Returns `ERROR` on invalid parameters, index out of bounds, or data length mismatch
+  - The index becomes invalid if `AT+ADVCLR` is called for the respective report type
+  - Example: `AT+ADVCHANGE rpt=adv,idx=0,fmt=asc,data="NewName"` modifies the element at index 0 in advertisement data (must be same length as original)
+  - Example: `AT+ADVCHANGE rpt=adv,idx=1,fmt=hex,data=07` modifies the element at index 1 in advertisement data (must be same length as original)
 - `AT+ADVCLR [rpt=<adv|scn>]` - Clear advertisement and/or scan response data
   - `rpt=<adv|scn>` - Optional report type to clear (if omitted, clears both)
      - `adv` - Clear only advertisement data
@@ -407,6 +424,13 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Returns `OK` if advertising was stopped successfully
   - Returns `ERROR` if advertising was not active or if stopping failed
   - Example: `AT+ADVSTOP` stops the currently active advertising
+- `AT+ADVRESTART` - Stop and restart BLE advertising with previous parameters
+  - No parameters required
+  - Uses the last `type` and `int` values from the most recent `AT+ADVSTART` command
+  - Returns `OK` if advertising was successfully restarted
+  - Returns `ERROR` if no previous advertising parameters are available (e.g., if `AT+ADVSTART` was never called)
+  - This command is useful after modifying advertisement data with `AT+ADVCHANGE` to apply the changes without needing to remember the previous type and interval
+  - Example: `AT+ADVRESTART` stops and restarts advertising with the previous type and interval
 
 ### Asynchronous Events
 
