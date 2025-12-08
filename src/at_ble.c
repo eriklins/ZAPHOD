@@ -8,6 +8,7 @@
 #include "at_uart.h"
 #include "at_settings.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -230,6 +231,51 @@ struct gatt_notify_msg {
 
 K_MSGQ_DEFINE(gatt_notify_msgq, sizeof(struct gatt_notify_msg), AT_BLE_NOTIFY_QUEUE_LEN, 4);
 static struct k_work gatt_notify_work;
+
+/* GATT server write event work queue item */
+struct gatt_server_write_msg {
+	uint8_t slot_id;
+	uint16_t svc_idx;
+	uint16_t char_idx;
+	uint16_t desc_idx;
+	bool has_desc;
+	bool is_write_without_response; /* true for write command, false for write request */
+	struct at_ble_uuid uuid;
+	uint16_t data_len;
+	uint8_t data[512]; /* Max data size */
+};
+
+K_MSGQ_DEFINE(gatt_server_write_msgq, sizeof(struct gatt_server_write_msg), 4, 4);
+static struct k_work gatt_server_write_work;
+
+/* GATT server read event work queue item */
+struct gatt_server_read_msg {
+	uint8_t slot_id;
+	uint16_t svc_idx;
+	uint16_t char_idx;
+	uint16_t desc_idx;
+	bool has_desc;
+	uint16_t data_len;
+	uint8_t data[512]; /* Max data size */
+};
+
+K_MSGQ_DEFINE(gatt_server_read_msgq, sizeof(struct gatt_server_read_msg), 4, 4);
+static struct k_work gatt_server_read_work;
+
+/* Cached gattsrd_event setting value (to avoid calling at_settings_get_string in callbacks) */
+static bool gattsrd_event_enabled = false;
+
+/* GATT server subscription notification event work queue item */
+struct gatt_server_sub_msg {
+	uint8_t slot_id;
+	uint16_t svc_idx;
+	uint16_t char_idx;
+	bool subscribed; /* true for subscribe, false for unsubscribe */
+	uint8_t type; /* 0 = disabled, 1 = notifications, 2 = indications */
+};
+
+K_MSGQ_DEFINE(gatt_server_sub_msgq, sizeof(struct gatt_server_sub_msg), 8, 4);
+static struct k_work gatt_server_sub_work;
 
 /* Bond list data structure for work queue */
 struct bond_list_data {
@@ -557,7 +603,13 @@ static struct bt_le_scan_cb at_scan_callbacks = {
 static void process_gatt_read_result_work(struct k_work *work);
 static void process_gatt_write_result_work(struct k_work *work);
 static void process_gatt_notify_work(struct k_work *work);
+static void process_gatt_server_write_work(struct k_work *work);
+static void process_gatt_server_read_work(struct k_work *work);
+static void process_gatt_server_sub_work(struct k_work *work);
 static void process_bond_list_work(struct k_work *work);
+static void gatt_server_cleanup_ccc_for_conn(struct bt_conn *conn);
+static void gatt_find_char_indices(struct gatt_server_char *ch, uint16_t *svc_idx, uint16_t *char_idx);
+static void gatt_find_desc_indices(struct gatt_server_desc *desc, uint16_t *svc_idx, uint16_t *char_idx, uint16_t *desc_idx);
 static void vsp_svc_check_handler(struct k_work *work);
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err);
 static void auth_cancel(struct bt_conn *conn);
@@ -714,6 +766,23 @@ void at_ble_apply_bondable_setting(void)
 	}
 
 	bt_set_bondable(bondable);
+}
+
+/* Apply gattsrd_event setting from ATS configuration */
+void at_ble_apply_gattsrd_event_setting(void)
+{
+	char gattsrd_event_str[2];
+	int ret = at_settings_get_string("gattsrd_event", gattsrd_event_str, sizeof(gattsrd_event_str));
+	
+	/* Default: disabled */
+	gattsrd_event_enabled = false;
+	
+	if (ret >= 0) {
+		/* Parse gattsrd_event value (case-insensitive) */
+		if (gattsrd_event_str[0] == 'y' || gattsrd_event_str[0] == 'Y') {
+			gattsrd_event_enabled = true;
+		}
+	}
 }
 
 /* Parse adv_autostart setting value */
@@ -873,6 +942,9 @@ int at_ble_init(void)
 	/* Apply adv_autostart setting */
 	at_ble_apply_adv_autostart();
 
+	/* Apply gattsrd_event setting */
+	at_ble_apply_gattsrd_event_setting();
+
 	k_work_init_delayable(&scan_timeout_work, scan_timeout_handler);
 	k_work_init(&scan_result_work, process_scan_result_work);
 	k_work_init(&gatt_read_result_work, process_gatt_read_result_work);
@@ -882,6 +954,9 @@ int at_ble_init(void)
 	k_work_init_delayable(&vsp_gatt_query_work, vsp_gatt_query_handler);
 	k_work_init(&vsp_svc_check_work, vsp_svc_check_handler);
 	k_work_init_delayable(&vsp_uart_forward_work, vsp_uart_forward_handler);
+	k_work_init(&gatt_server_write_work, process_gatt_server_write_work);
+	k_work_init(&gatt_server_read_work, process_gatt_server_read_work);
+	k_work_init(&gatt_server_sub_work, process_gatt_server_sub_work);
 	bt_le_scan_cb_register(&at_scan_callbacks);
 	/* Register GATT callbacks (registered via BT_GATT_CB_DEFINE) */
 	/* Register auth callbacks based on current iocap setting */
@@ -2087,7 +2162,7 @@ static void process_gatt_read_result_work(struct k_work *work)
 	if (gatt_read_result.err != 0) {
 		/* Read failed */
 		char msg[96];
-		snprintf(msg, sizeof(msg), "GATTREAD id=%u,status=ERROR,err=%u",
+		snprintf(msg, sizeof(msg), "GATTRD id=%u,status=ERROR,err=%u",
 			 gatt_read_result.slot_id, gatt_read_result.err);
 		at_uart_send_line(msg);
 		slot->read_in_progress = false;
@@ -2101,7 +2176,7 @@ static void process_gatt_read_result_work(struct k_work *work)
 			char *pos = output;
 			size_t remaining = sizeof(output);
 
-			pos += snprintf(pos, remaining, "GATTREAD id=%u,status=OK,data=",
+			pos += snprintf(pos, remaining, "GATTRD id=%u,status=OK,data=",
 					gatt_read_result.slot_id);
 			remaining -= (pos - output);
 
@@ -2145,10 +2220,10 @@ static void process_gatt_read_result_work(struct k_work *work)
 		} else {
 			char msg[96];
 			if (gatt_read_result.fmt_ascii) {
-				snprintf(msg, sizeof(msg), "GATTREAD id=%u,status=OK,data=\"\"",
+				snprintf(msg, sizeof(msg), "GATTRD id=%u,status=OK,data=\"\"",
 					 gatt_read_result.slot_id);
 			} else {
-				snprintf(msg, sizeof(msg), "GATTREAD id=%u,status=OK,data=",
+				snprintf(msg, sizeof(msg), "GATTRD id=%u,status=OK,data=",
 					 gatt_read_result.slot_id);
 			}
 			at_uart_send_line(msg);
@@ -2168,18 +2243,18 @@ static void process_gatt_write_result_work(struct k_work *work)
 		return;
 	}
 
-	/* Suppress GATTWRITE messages in VSP mode (transparent mode) */
+	/* Suppress GATTWR messages in VSP mode (transparent mode) */
 	if (!slot->vsp_mode_active) {
 		if (gatt_write_result.err != 0) {
 			/* Write failed */
 			char msg[96];
-			snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=ERROR,err=%u",
+			snprintf(msg, sizeof(msg), "GATTWR id=%u,status=ERROR,err=%u",
 				 gatt_write_result.slot_id, gatt_write_result.err);
 			at_uart_send_line(msg);
 		} else {
 			/* Write succeeded */
 			char msg[96];
-			snprintf(msg, sizeof(msg), "GATTWRITE id=%u,status=OK",
+			snprintf(msg, sizeof(msg), "GATTWR id=%u,status=OK",
 				 gatt_write_result.slot_id);
 			at_uart_send_line(msg);
 		}
@@ -2534,6 +2609,102 @@ static void gatt_send_summary(struct conn_slot *slot)
 	at_uart_send_line("ENDGATT");
 }
 
+/* Process GATT server write event in work queue context */
+static void process_gatt_server_write_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct gatt_server_write_msg msg;
+
+	while (k_msgq_get(&gatt_server_write_msgq, &msg, K_NO_WAIT) == 0) {
+		/* Format data as hex */
+		char data_hex[1025]; /* Max 512 bytes * 2 + 1 */
+		size_t data_pos = 0;
+		for (uint16_t i = 0; i < msg.data_len && data_pos < sizeof(data_hex) - 1; i++) {
+			data_pos += snprintf(data_hex + data_pos, sizeof(data_hex) - data_pos,
+					     "%02X", msg.data[i]);
+		}
+		data_hex[data_pos] = '\0';
+
+		/* Send GATTSWR event */
+		char msg_buf[1152]; /* Large enough for max data */
+		const char *wr_type = msg.is_write_without_response ? "wrc" : "wrr";
+		if (msg.has_desc) {
+			snprintf(msg_buf, sizeof(msg_buf),
+				 "GATTSWR id=%u,svc=%u,char=%u,desc=%u,wr=%s,data=%s",
+				 msg.slot_id, msg.svc_idx, msg.char_idx, msg.desc_idx,
+				 wr_type, data_hex);
+		} else {
+			snprintf(msg_buf, sizeof(msg_buf),
+				 "GATTSWR id=%u,svc=%u,char=%u,wr=%s,data=%s",
+				 msg.slot_id, msg.svc_idx, msg.char_idx, wr_type, data_hex);
+		}
+		at_uart_send_line(msg_buf);
+	}
+}
+
+/* Process GATT server read event in work queue context */
+static void process_gatt_server_read_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct gatt_server_read_msg msg;
+
+	while (k_msgq_get(&gatt_server_read_msgq, &msg, K_NO_WAIT) == 0) {
+		/* Format data as hex */
+		char data_hex[1025]; /* Max 512 bytes * 2 + 1 */
+		size_t data_pos = 0;
+		for (uint16_t i = 0; i < msg.data_len && data_pos < sizeof(data_hex) - 1; i++) {
+			data_pos += snprintf(data_hex + data_pos, sizeof(data_hex) - data_pos,
+					     "%02X", msg.data[i]);
+		}
+		data_hex[data_pos] = '\0';
+
+		/* Send GATTSRD event */
+		char msg_buf[1152]; /* Large enough for max data */
+		if (msg.has_desc) {
+			snprintf(msg_buf, sizeof(msg_buf),
+				 "GATTSRD id=%u,svc=%u,char=%u,desc=%u,data=%s",
+				 msg.slot_id, msg.svc_idx, msg.char_idx, msg.desc_idx, data_hex);
+		} else {
+			snprintf(msg_buf, sizeof(msg_buf),
+				 "GATTSRD id=%u,svc=%u,char=%u,data=%s",
+				 msg.slot_id, msg.svc_idx, msg.char_idx, data_hex);
+		}
+		at_uart_send_line(msg_buf);
+	}
+}
+
+/* Process GATT server subscription notification event in work queue context */
+static void process_gatt_server_sub_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct gatt_server_sub_msg msg;
+
+	while (k_msgq_get(&gatt_server_sub_msgq, &msg, K_NO_WAIT) == 0) {
+		/* Format subscription type string */
+		const char *type_str;
+		if (msg.type == 0) {
+			type_str = "none";
+		} else if (msg.type == 1) {
+			type_str = "not";
+		} else if (msg.type == 2) {
+			type_str = "ind";
+		} else {
+			type_str = "unknown";
+		}
+
+		/* Send GATTSN event */
+		char msg_buf[128];
+		const char *action = msg.subscribed ? "sub" : "unsub";
+		snprintf(msg_buf, sizeof(msg_buf),
+			 "GATTSN id=%u,svc=%u,char=%u,action=%s,type=%s",
+			 msg.slot_id, msg.svc_idx, msg.char_idx, action, type_str);
+		at_uart_send_line(msg_buf);
+	}
+}
+
 static void gatt_discovery_complete(struct conn_slot *slot, int err)
 {
 	slot->gatt_discovery_in_progress = false;
@@ -2853,6 +3024,9 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	if (slot->gatt_discovery_in_progress) {
 		gatt_discovery_complete(slot, -ECONNABORTED);
 	}
+
+	/* Clean up CCCD cfg entries for this connection before resetting the slot */
+	gatt_server_cleanup_ccc_for_conn(conn);
 
 	conn_slot_reset(slot);
 }
@@ -3623,7 +3797,7 @@ int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
 	/* Suppress GATTSUB messages in VSP mode */
 	if (!slot->is_vsp) {
 		char msg[96];
-		snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ON,type=%s", slot->id,
+		snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=SUB,type=%s", slot->id,
 			 sub->svc_idx, sub->char_idx, subscription_type_to_string(sub->type));
 		at_uart_send_line(msg);
 	}
@@ -4766,6 +4940,145 @@ static struct gatt_server_char *gatt_server_find_char(struct gatt_server_service
 	return NULL;
 }
 
+/* Update a characteristic value on the GATT server */
+int at_ble_gatts_update_char(uint16_t svc_index, uint16_t char_index, const char *data_str, bool fmt_ascii)
+{
+	if (data_str == NULL) {
+		return -EINVAL;
+	}
+
+	/* Find service */
+	struct gatt_server_service *svc = gatt_server_find_service(svc_index);
+	if (svc == NULL) {
+		return -ENOENT;
+	}
+
+	/* Service must be registered */
+	if (!svc->registered) {
+		return -EINVAL;
+	}
+
+	/* Find characteristic */
+	struct gatt_server_char *ch = gatt_server_find_char(svc, char_index);
+	if (ch == NULL) {
+		return -ENOENT;
+	}
+
+	/* Parse data */
+	uint8_t data_buf[512];
+	size_t data_len = 0;
+	int err;
+
+	if (fmt_ascii) {
+		err = parse_ascii_string(data_str, data_buf, &data_len, sizeof(data_buf));
+	} else {
+		err = parse_hex_string(data_str, data_buf, &data_len, sizeof(data_buf));
+	}
+
+	if (err != 0) {
+		return err;
+	}
+
+	/* Check if data length exceeds characteristic's max length */
+	if (data_len > ch->value_len) {
+		/* Reallocate if needed */
+		uint8_t *new_data = realloc(ch->value_data, data_len);
+		if (new_data == NULL) {
+			return -ENOMEM;
+		}
+		ch->value_data = new_data;
+		ch->value_len = data_len;
+	}
+
+	/* Update value */
+	memcpy(ch->value_data, data_buf, data_len);
+	if (data_len < ch->value_len) {
+		/* If new data is shorter, update length */
+		ch->value_len = data_len;
+	}
+
+	/* Find the characteristic value attribute for notifications/indications */
+	const struct bt_gatt_attr *value_attr = NULL;
+	if (svc->bt_service != NULL && svc->bt_service->attrs != NULL) {
+		for (size_t i = 0; i < svc->bt_service->attr_count; i++) {
+			if (svc->bt_service->attrs[i].user_data == ch) {
+				value_attr = &svc->bt_service->attrs[i];
+				break;
+			}
+		}
+	}
+
+	/* Send notifications/indications to all subscribed connections */
+	if (value_attr != NULL && (ch->properties & (BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_INDICATE))) {
+		/* Find the CCCD attribute for this characteristic */
+		struct bt_gatt_ccc_managed_user_data *ccc_data = NULL;
+		if (svc->bt_service != NULL && svc->bt_service->attrs != NULL) {
+			for (size_t i = 0; i < svc->bt_service->attr_count; i++) {
+				if (svc->bt_service->attrs[i].uuid != NULL &&
+				    bt_uuid_cmp(svc->bt_service->attrs[i].uuid, (const struct bt_uuid *)&gatt_ccc_uuid) == 0) {
+					/* Check if this CCCD belongs to the characteristic we're updating */
+					/* The CCCD is right after the characteristic value attribute */
+					/* So we check if the previous attribute is our value attribute */
+					if (i > 0 && &svc->bt_service->attrs[i - 1] == value_attr) {
+						ccc_data = (struct bt_gatt_ccc_managed_user_data *)svc->bt_service->attrs[i].user_data;
+						break;
+					}
+				}
+			}
+		}
+
+		/* If CCCD found, send notifications/indications to all subscribed connections */
+		if (ccc_data != NULL) {
+			for (size_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
+				struct conn_slot *slot = &conn_slots[i];
+				if (!slot->in_use || slot->conn == NULL) {
+					continue;
+				}
+
+				/* Check if this connection has a subscription in the CCCD cfg array */
+				const bt_addr_le_t *conn_addr = bt_conn_get_dst(slot->conn);
+				if (conn_addr == NULL) {
+					continue;
+				}
+
+				uint8_t conn_id = bt_conn_index(slot->conn);
+				uint16_t conn_value = 0;
+
+				for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
+					if ((bt_addr_le_cmp(&ccc_data->cfg[j].peer, conn_addr) == 0 &&
+					     ccc_data->cfg[j].id == conn_id) ||
+					    (ccc_data->cfg[j].id == conn_id && ccc_data->cfg[j].value != 0)) {
+						conn_value = ccc_data->cfg[j].value;
+						break;
+					}
+				}
+
+				/* Send notification/indication if subscribed */
+				if (conn_value != 0) {
+					if (ch->properties & BT_GATT_CHRC_NOTIFY && 
+					    (conn_value & BT_GATT_CCC_NOTIFY)) {
+						bt_gatt_notify(slot->conn, value_attr, ch->value_data, ch->value_len);
+					}
+					if (ch->properties & BT_GATT_CHRC_INDICATE && 
+					    (conn_value & BT_GATT_CCC_INDICATE)) {
+						/* bt_gatt_indicate requires a params structure */
+						struct bt_gatt_indicate_params indicate_params;
+						memset(&indicate_params, 0, sizeof(indicate_params));
+						indicate_params.attr = value_attr;
+						indicate_params.data = ch->value_data;
+						indicate_params.len = ch->value_len;
+						indicate_params.func = NULL; /* No callback needed */
+						indicate_params.destroy = NULL; /* No cleanup needed */
+						bt_gatt_indicate(slot->conn, &indicate_params);
+					}
+				}
+			}
+		}
+	}
+
+	return 0;
+}
+
 /* Parse UUID string (16-bit: 4 hex digits, 128-bit: 32 hex digits) */
 static int gatt_server_parse_uuid(const char *uuid_str, struct at_ble_uuid *uuid)
 {
@@ -5208,7 +5521,6 @@ static int gatt_server_convert_char_uuid(const struct at_ble_uuid *src, const st
 static ssize_t gatt_char_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 				  void *buf, uint16_t len, uint16_t offset)
 {
-	ARG_UNUSED(conn);
 	struct gatt_server_char *ch = (struct gatt_server_char *)attr->user_data;
 
 	if (ch == NULL || ch->value_data == NULL) {
@@ -5225,15 +5537,122 @@ static ssize_t gatt_char_read_cb(struct bt_conn *conn, const struct bt_gatt_attr
 	}
 
 	memcpy(buf, &ch->value_data[offset], to_copy);
+
+	/* Check if GATTSRD event is enabled (use cached value to avoid stack overflow) */
+	if (gattsrd_event_enabled) {
+		/* Only send event at start of read (offset == 0) to avoid multiple events for long reads */
+		if (offset == 0) {
+			/* Find connection slot */
+			struct conn_slot *slot = conn_slot_find_by_conn(conn);
+			if (slot != NULL) {
+				/* Find service and characteristic indices */
+				uint16_t svc_idx, char_idx;
+				gatt_find_char_indices(ch, &svc_idx, &char_idx);
+
+				if (svc_idx != 0xFFFF && char_idx != 0xFFFF) {
+					/* Queue work to send GATTSRD event (defer to work queue to avoid stack overflow) */
+					struct gatt_server_read_msg msg;
+					msg.slot_id = slot->id;
+					msg.svc_idx = svc_idx;
+					msg.char_idx = char_idx;
+					msg.desc_idx = 0;
+					msg.has_desc = false;
+					/* Include full characteristic value (up to buffer size limit) */
+					msg.data_len = (ch->value_len > sizeof(msg.data)) ? sizeof(msg.data) : ch->value_len;
+					memcpy(msg.data, ch->value_data, msg.data_len);
+
+					/* Try to queue the message (non-blocking) */
+					if (k_msgq_put(&gatt_server_read_msgq, &msg, K_NO_WAIT) == 0) {
+						k_work_submit(&gatt_server_read_work);
+					}
+				}
+			}
+		}
+	}
+
 	return to_copy;
+}
+
+/* Helper function to find service and characteristic indices from gatt_server_char */
+static void gatt_find_char_indices(struct gatt_server_char *ch, uint16_t *svc_idx, uint16_t *char_idx)
+{
+	*svc_idx = 0xFFFF;
+	*char_idx = 0xFFFF;
+
+	if (ch == NULL) {
+		return;
+	}
+
+	/* Search through all services to find which one contains this characteristic */
+	struct gatt_server_service *svc = gatt_server_services;
+	uint16_t svc_index = 0;
+
+	while (svc != NULL) {
+		struct gatt_server_char *ch_iter = svc->characteristics;
+		uint16_t char_index = 0;
+
+		while (ch_iter != NULL) {
+			if (ch_iter == ch) {
+				*svc_idx = svc_index;
+				*char_idx = char_index;
+				return;
+			}
+			ch_iter = ch_iter->next;
+			char_index++;
+		}
+
+		svc = svc->next;
+		svc_index++;
+	}
+}
+
+/* Helper function to find service, characteristic, and descriptor indices from gatt_server_desc */
+static void gatt_find_desc_indices(struct gatt_server_desc *desc, uint16_t *svc_idx, uint16_t *char_idx, uint16_t *desc_idx)
+{
+	*svc_idx = 0xFFFF;
+	*char_idx = 0xFFFF;
+	*desc_idx = 0xFFFF;
+
+	if (desc == NULL) {
+		return;
+	}
+
+	/* Search through all services to find which one contains this descriptor */
+	struct gatt_server_service *svc = gatt_server_services;
+	uint16_t svc_index = 0;
+
+	while (svc != NULL) {
+		struct gatt_server_char *ch = svc->characteristics;
+		uint16_t char_index = 0;
+
+		while (ch != NULL) {
+			struct gatt_server_desc *desc_iter = ch->descriptors;
+			uint16_t desc_index = 0;
+
+			while (desc_iter != NULL) {
+				if (desc_iter == desc) {
+					*svc_idx = svc_index;
+					*char_idx = char_index;
+					*desc_idx = desc_index;
+					return;
+				}
+				desc_iter = desc_iter->next;
+				desc_index++;
+			}
+
+			ch = ch->next;
+			char_index++;
+		}
+
+		svc = svc->next;
+		svc_index++;
+	}
 }
 
 /* Characteristic write callback */
 static ssize_t gatt_char_write_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 				  const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
 {
-	ARG_UNUSED(conn);
-	ARG_UNUSED(flags);
 	struct gatt_server_char *ch = (struct gatt_server_char *)attr->user_data;
 
 	if (ch == NULL || ch->value_data == NULL) {
@@ -5245,6 +5664,36 @@ static ssize_t gatt_char_write_cb(struct bt_conn *conn, const struct bt_gatt_att
 	}
 
 	memcpy(&ch->value_data[offset], buf, len);
+
+	/* Find connection slot */
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	if (slot != NULL) {
+		/* Find service and characteristic indices */
+		uint16_t svc_idx, char_idx;
+		gatt_find_char_indices(ch, &svc_idx, &char_idx);
+
+		if (svc_idx != 0xFFFF && char_idx != 0xFFFF) {
+			/* Queue work to send GATTSWR event (defer to work queue to avoid stack overflow) */
+			struct gatt_server_write_msg msg;
+			msg.slot_id = slot->id;
+			msg.svc_idx = svc_idx;
+			msg.char_idx = char_idx;
+			msg.desc_idx = 0;
+			msg.has_desc = false;
+			/* Check if this is a write without response (write command) */
+			msg.is_write_without_response = (flags & BT_GATT_WRITE_FLAG_CMD) != 0;
+			msg.uuid = ch->uuid;
+			/* Limit data size to message buffer size */
+			msg.data_len = (len > sizeof(msg.data)) ? sizeof(msg.data) : len;
+			memcpy(msg.data, buf, msg.data_len);
+
+			/* Try to queue the message (non-blocking) */
+			if (k_msgq_put(&gatt_server_write_msgq, &msg, K_NO_WAIT) == 0) {
+				k_work_submit(&gatt_server_write_work);
+			}
+		}
+	}
+
 	return len;
 }
 
@@ -5252,7 +5701,6 @@ static ssize_t gatt_char_write_cb(struct bt_conn *conn, const struct bt_gatt_att
 static ssize_t gatt_desc_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 				  void *buf, uint16_t len, uint16_t offset)
 {
-	ARG_UNUSED(conn);
 	struct gatt_server_desc *desc = (struct gatt_server_desc *)attr->user_data;
 
 	if (desc == NULL || desc->value_data == NULL) {
@@ -5269,6 +5717,39 @@ static ssize_t gatt_desc_read_cb(struct bt_conn *conn, const struct bt_gatt_attr
 	}
 
 	memcpy(buf, &desc->value_data[offset], to_copy);
+
+	/* Check if GATTSRD event is enabled (use cached value to avoid stack overflow) */
+	if (gattsrd_event_enabled) {
+		/* Only send event at start of read (offset == 0) to avoid multiple events for long reads */
+		if (offset == 0) {
+			/* Find connection slot */
+			struct conn_slot *slot = conn_slot_find_by_conn(conn);
+			if (slot != NULL) {
+				/* Find service, characteristic, and descriptor indices */
+				uint16_t svc_idx, char_idx, desc_idx;
+				gatt_find_desc_indices(desc, &svc_idx, &char_idx, &desc_idx);
+
+				if (svc_idx != 0xFFFF && char_idx != 0xFFFF && desc_idx != 0xFFFF) {
+					/* Queue work to send GATTSRD event (defer to work queue to avoid stack overflow) */
+					struct gatt_server_read_msg msg;
+					msg.slot_id = slot->id;
+					msg.svc_idx = svc_idx;
+					msg.char_idx = char_idx;
+					msg.desc_idx = desc_idx;
+					msg.has_desc = true;
+					/* Include full descriptor value (up to buffer size limit) */
+					msg.data_len = (desc->value_len > sizeof(msg.data)) ? sizeof(msg.data) : desc->value_len;
+					memcpy(msg.data, desc->value_data, msg.data_len);
+
+					/* Try to queue the message (non-blocking) */
+					if (k_msgq_put(&gatt_server_read_msgq, &msg, K_NO_WAIT) == 0) {
+						k_work_submit(&gatt_server_read_work);
+					}
+				}
+			}
+		}
+	}
+
 	return to_copy;
 }
 
@@ -5276,8 +5757,6 @@ static ssize_t gatt_desc_read_cb(struct bt_conn *conn, const struct bt_gatt_attr
 static ssize_t gatt_desc_write_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 				   const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
 {
-	ARG_UNUSED(conn);
-	ARG_UNUSED(flags);
 	struct gatt_server_desc *desc = (struct gatt_server_desc *)attr->user_data;
 
 	if (desc == NULL || desc->value_data == NULL) {
@@ -5289,16 +5768,202 @@ static ssize_t gatt_desc_write_cb(struct bt_conn *conn, const struct bt_gatt_att
 	}
 
 	memcpy(&desc->value_data[offset], buf, len);
+
+	/* Find connection slot */
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+	if (slot != NULL) {
+		/* Find service, characteristic, and descriptor indices */
+		uint16_t svc_idx, char_idx, desc_idx;
+		gatt_find_desc_indices(desc, &svc_idx, &char_idx, &desc_idx);
+
+		if (svc_idx != 0xFFFF && char_idx != 0xFFFF && desc_idx != 0xFFFF) {
+			/* Queue work to send GATTSWR event (defer to work queue to avoid stack overflow) */
+			struct gatt_server_write_msg msg;
+			msg.slot_id = slot->id;
+			msg.svc_idx = svc_idx;
+			msg.char_idx = char_idx;
+			msg.desc_idx = desc_idx;
+			msg.has_desc = true;
+			/* Check if this is a write without response (write command) */
+			msg.is_write_without_response = (flags & BT_GATT_WRITE_FLAG_CMD) != 0;
+			msg.uuid = desc->uuid;
+			/* Limit data size to message buffer size */
+			msg.data_len = (len > sizeof(msg.data)) ? sizeof(msg.data) : len;
+			memcpy(msg.data, buf, msg.data_len);
+
+			/* Try to queue the message (non-blocking) */
+			if (k_msgq_put(&gatt_server_write_msgq, &msg, K_NO_WAIT) == 0) {
+				k_work_submit(&gatt_server_write_work);
+			}
+		}
+	}
+
 	return len;
 }
 
 /* CCCD changed callback */
 static void gatt_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
 {
-	ARG_UNUSED(attr);
-	ARG_UNUSED(value);
-	/* TODO: Track subscription state if needed for notifications/indications */
-	/* value: 0 = disabled, 1 = notifications, 2 = indications */
+	if (attr == NULL || attr->user_data == NULL) {
+		return;
+	}
+
+	/* Get the CCCD managed user data structure */
+	struct bt_gatt_ccc_managed_user_data *ccc_data =
+		(struct bt_gatt_ccc_managed_user_data *)attr->user_data;
+
+	/* Find which characteristic this CCCD belongs to by searching through services */
+	struct gatt_server_service *svc = gatt_server_services;
+	uint16_t svc_idx = 0;
+	struct gatt_server_char *found_ch = NULL;
+	uint16_t found_svc_idx = 0xFFFF;
+	uint16_t found_char_idx = 0xFFFF;
+
+	while (svc != NULL && found_ch == NULL) {
+		struct gatt_server_char *ch = svc->characteristics;
+		uint16_t char_idx = 0;
+
+		while (ch != NULL && found_ch == NULL) {
+			/* Check if this characteristic has notify/indicate properties */
+			if (ch->properties & (BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_INDICATE)) {
+				/* Check if this characteristic's CCCD matches the attribute */
+				/* We need to check the registered service's attributes */
+				if (svc->bt_service != NULL && svc->bt_service->attrs != NULL) {
+					/* Search through attributes to find the CCCD */
+					for (size_t i = 0; i < svc->bt_service->attr_count; i++) {
+						if (svc->bt_service->attrs[i].user_data == ccc_data) {
+							/* Found the characteristic */
+							found_ch = ch;
+							found_svc_idx = svc_idx;
+							found_char_idx = char_idx;
+							break;
+						}
+					}
+				}
+			}
+			ch = ch->next;
+			char_idx++;
+		}
+		svc = svc->next;
+		svc_idx++;
+	}
+
+	if (found_ch == NULL) {
+		/* Could not find the characteristic */
+		return;
+	}
+
+	/* Iterate through all active connections to find which ones have subscriptions */
+	for (size_t i = 0; i < ARRAY_SIZE(conn_slots); i++) {
+		struct conn_slot *slot = &conn_slots[i];
+		if (!slot->in_use || slot->conn == NULL) {
+			continue;
+		}
+
+		/* Get the connection's address */
+		const bt_addr_le_t *addr = bt_conn_get_dst(slot->conn);
+		if (addr == NULL) {
+			continue;
+		}
+
+		/* Check if this connection has a subscription in the CCCD cfg array */
+		uint16_t conn_value = 0;
+		bool found_cfg = false;
+		for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
+			/* Check if this cfg entry matches the connection */
+			/* Compare peer address and local identity */
+			if (bt_addr_le_cmp(&ccc_data->cfg[j].peer, addr) == 0 &&
+			    ccc_data->cfg[j].id == bt_conn_index(slot->conn)) {
+				conn_value = ccc_data->cfg[j].value;
+				found_cfg = true;
+				break;
+			}
+		}
+
+		/* Only send event if this connection has a subscription entry */
+		if (!found_cfg) {
+			continue;
+		}
+
+		/* Determine subscription state */
+		bool subscribed = (conn_value != 0);
+		uint8_t sub_type = 0;
+		if (conn_value & BT_GATT_CCC_NOTIFY) {
+			sub_type = 1; /* notifications */
+		} else if (conn_value & BT_GATT_CCC_INDICATE) {
+			sub_type = 2; /* indications */
+		}
+
+		/* Queue the subscription event */
+		struct gatt_server_sub_msg msg;
+		msg.slot_id = slot->id;
+		msg.svc_idx = found_svc_idx;
+		msg.char_idx = found_char_idx;
+		msg.subscribed = subscribed;
+		msg.type = sub_type;
+
+		if (k_msgq_put(&gatt_server_sub_msgq, &msg, K_NO_WAIT) == 0) {
+			k_work_submit(&gatt_server_sub_work);
+		}
+	}
+
+	ARG_UNUSED(value); /* value is the highest value across all connections */
+}
+
+/* Clean up CCCD cfg entries for a disconnected connection */
+static void gatt_server_cleanup_ccc_for_conn(struct bt_conn *conn)
+{
+	if (conn == NULL) {
+		return;
+	}
+
+	/* Get connection info before it's invalidated */
+	uint8_t conn_id = bt_conn_index(conn);
+	const bt_addr_le_t *conn_addr = bt_conn_get_dst(conn);
+
+	/* Iterate through all registered services */
+	struct gatt_server_service *svc = gatt_server_services;
+	while (svc != NULL) {
+		/* Check if this service is registered and has attributes */
+		if (svc->bt_service != NULL && svc->bt_service->attrs != NULL) {
+			/* Iterate through all attributes in this service */
+			for (size_t i = 0; i < svc->bt_service->attr_count; i++) {
+				const struct bt_gatt_attr *attr = &svc->bt_service->attrs[i];
+				
+				/* Check if this is a CCCD attribute */
+				if (attr->uuid != NULL && 
+				    bt_uuid_cmp(attr->uuid, (const struct bt_uuid *)&gatt_ccc_uuid) == 0) {
+					/* Get the CCCD managed user data structure */
+					struct bt_gatt_ccc_managed_user_data *ccc_data =
+						(struct bt_gatt_ccc_managed_user_data *)attr->user_data;
+					
+					if (ccc_data != NULL) {
+						/* Clear cfg entries that match this connection */
+						for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
+							/* Match by connection ID (preferred) or by address */
+							if ((ccc_data->cfg[j].id == conn_id) ||
+							    (conn_addr != NULL && 
+							     bt_addr_le_cmp(&ccc_data->cfg[j].peer, conn_addr) == 0)) {
+								/* Clear this cfg entry */
+								memset(&ccc_data->cfg[j], 0, sizeof(ccc_data->cfg[j]));
+								ccc_data->cfg[j].id = BT_ID_DEFAULT;
+							}
+						}
+						
+						/* Recalculate the highest value across all remaining connections */
+						uint16_t max_value = 0;
+						for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
+							if (ccc_data->cfg[j].value > max_value) {
+								max_value = ccc_data->cfg[j].value;
+							}
+						}
+						ccc_data->value = max_value;
+					}
+				}
+			}
+		}
+		svc = svc->next;
+	}
 }
 
 /* Free CCCD structures from attribute array */

@@ -75,6 +75,8 @@ int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int pas
 void at_ble_reregister_auth_callbacks(void);
 /* Apply bondable setting from ATS configuration */
 void at_ble_apply_bondable_setting(void);
+/* Apply gattsrd_event setting from ATS configuration */
+void at_ble_apply_gattsrd_event_setting(void);
 uint8_t at_get_supported_phys(void);
 int at_ble_bond_delete(const uint8_t *mac_addr);
 int at_ble_bond_delete_all(void);
@@ -99,6 +101,7 @@ int at_ble_gatts_add_desc(uint16_t svc_index, uint16_t char_index, const char *u
 			  uint16_t value_len, uint16_t *out_desc_index);
 int at_ble_gatts_parse_properties(const char *props_str, uint8_t *properties);
 int at_ble_gatts_register(void);
+int at_ble_gatts_update_char(uint16_t svc_index, uint16_t char_index, const char *data_str, bool fmt_ascii);
 
 #endif /* AT_BLE_H__ */
 

@@ -206,6 +206,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.default_value = AT_SETTINGS_DEFAULT_ADV_AUTOSTART,
 		.max_len = AT_SETTINGS_MAX_ADV_AUTOSTART_LEN,
 	},
+	{
+		.name = "gattsrd_event",
+		.default_value = "n",
+		.max_len = 2, /* "y" or "n" + null terminator */
+	},
 };
 
 /* Helper function to find string setting metadata */
@@ -712,6 +717,11 @@ int at_settings_set_string(const char *name, const char *value)
 		}
 	} else if (strcmp(name, "adv_autostart") == 0) {
 		err = validate_adv_autostart_value(value);
+		if (err < 0) {
+			return err;
+		}
+	} else if (strcmp(name, "gattsrd_event") == 0) {
+		err = validate_bondable_value(value);
 		if (err < 0) {
 			return err;
 		}

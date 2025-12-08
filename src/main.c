@@ -366,7 +366,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "vsp_tx_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_rx_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_wr_mode") == 0 ||
-					  strcmp(name_buf, "adv_autostart") == 0);
+					  strcmp(name_buf, "adv_autostart") == 0 ||
+					  strcmp(name_buf, "gattsrd_event") == 0);
 
 		/* Check if it's a range query (name?) */
 		if (*name_end == '?') {
@@ -457,6 +458,10 @@ static void at_process_command(const char *cmd)
 				/* If bondable was changed, apply the new setting */
 				if (strcmp(name_buf, "bondable") == 0) {
 					at_ble_apply_bondable_setting();
+				}
+				/* If gattsrd_event was changed, apply the new setting */
+				if (strcmp(name_buf, "gattsrd_event") == 0) {
+					at_ble_apply_gattsrd_event_setting();
 				}
 				at_uart_send_line("OK");
 				return;
@@ -1873,6 +1878,122 @@ static void at_process_command(const char *cmd)
 	/* Check for AT+GATTSREG (register composed GATT services) */
 	if (strcmp(normalized, "AT+GATTSREG") == 0) {
 		int ret = at_ble_gatts_register();
+		if (ret < 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+GATTSUPD (update GATT server characteristic value) */
+	if (strncmp(normalized, "AT+GATTSUPD", 11) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+GATTSUPD" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "GATTSUPD", 8) == 0) {
+				param_str += 8;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+GATTSUPD" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse parameters: svc=<n>,char=<n>[,fmt=hex|asc],data=<hex|"ASCII"> */
+		bool has_svc = false;
+		uint16_t svc_idx = 0;
+		bool has_char = false;
+		uint16_t char_idx = 0;
+		bool has_fmt = false;
+		bool fmt_ascii = false;
+		bool has_data = false;
+		const char *data_str = NULL;
+
+		while (*param_str != '\0') {
+			/* Skip spaces and commas */
+			while (*param_str == ' ' || *param_str == '\t' || *param_str == ',') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+
+			/* Parse parameter */
+			if (strncmp(param_str, "svc=", 4) == 0) {
+				param_str += 4;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > 65535) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				svc_idx = (uint16_t)val;
+				has_svc = true;
+				param_str = endptr;
+			} else if (strncmp(param_str, "char=", 5) == 0) {
+				param_str += 5;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > 65535) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char_idx = (uint16_t)val;
+				has_char = true;
+				param_str = endptr;
+			} else if (strncmp(param_str, "fmt=", 4) == 0) {
+				param_str += 4;
+				if (strncmp(param_str, "hex", 3) == 0) {
+					fmt_ascii = false;
+					has_fmt = true;
+					param_str += 3;
+				} else if (strncmp(param_str, "asc", 3) == 0) {
+					fmt_ascii = true;
+					has_fmt = true;
+					param_str += 3;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			} else if (strncmp(param_str, "data=", 5) == 0) {
+				param_str += 5;
+				data_str = param_str;
+				has_data = true;
+				/* Data extends to end of string */
+				break;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		/* Validate required parameters */
+		if (!has_svc || !has_char || !has_data || data_str == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Update characteristic value */
+		int ret = at_ble_gatts_update_char(svc_idx, char_idx, data_str, fmt_ascii);
 		if (ret < 0) {
 			at_uart_send_line("ERROR");
 			return;
@@ -4245,6 +4366,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+ADVDEL [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]");
 		at_uart_send_line("  AT+GATTSREG");
+		at_uart_send_line("  AT+GATTSUPD svc=<n>,char=<n>[,fmt=hex|asc],data=<hex|\"ASCII\">");
 		at_uart_send_line("  AT+REQMTU id=<n>");
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");
@@ -4273,8 +4395,8 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  PAIRING_PASSKEY_CONFIRM id=<n>,mac=<addr>,passkey=<n>");
 		at_uart_send_line("  PAIRING_OOB_REQUEST id=<n>,mac=<addr>[,oob_type=local|remote|both]");
 		at_uart_send_line("  GATT id=<n>,status=OK/ERROR,...");
-		at_uart_send_line("  GATTREAD id=<n>,status=OK/ERROR,data=<hex>|\"<ascii>\"");
-		at_uart_send_line("  GATTWRITE id=<n>,status=OK/ERROR");
+		at_uart_send_line("  GATTRD id=<n>,status=OK/ERROR,data=<hex>|\"<ascii>\"");
+		at_uart_send_line("  GATTWR id=<n>,status=OK/ERROR");
 		at_uart_send_line("  GATTN id=<n>,svc=<n>,char=<n>,type=<mode>,data=<hex>");
 		at_uart_send_line("  Could not initiate connection to <addr> (id=<slot> err=<code>)");
 		return;

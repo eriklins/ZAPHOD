@@ -45,7 +45,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
 - `AT S ?` or `ATS ?` - List all available configuration parameter names
   - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
-  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, adv_autostart`
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, adv_autostart, gattsrd_event`
 - `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success
@@ -109,6 +109,13 @@ This project implements an interrupt-driven AT command interface over UART, prov
      - Example: `ATS adv_autostart=?` returns the current autostart setting
      - Example: `ATS adv_autostart=n` disables autostart
      - Example: `ATS adv_autostart=ADV_IND|250` enables autostart with connectable undirected advertising at 250ms interval
+  - `gattsrd_event` - Enable/disable GATTSRD (GATT Server Read) events (string setting, default: `n`, values: `y|Y|n|N`)
+     - `y` or `Y` - Enable GATTSRD events (sent when a GATT client reads a characteristic or descriptor)
+     - `n` or `N` - Disable GATTSRD events (default)
+     - When enabled, a `GATTSRD` event is sent asynchronously whenever a GATT client reads a characteristic or descriptor value
+     - Example: `ATS gattsrd_event=?` returns the current setting
+     - Example: `ATS gattsrd_event=y` enables GATTSRD events
+     - Example: `ATS gattsrd_event=n` disables GATTSRD events
 
 ### BLE Central Role Commands
 
@@ -271,8 +278,8 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - `fmt=asc` - Data is returned as an ASCII string in double quotes (e.g., `data="Hello"`)
   - Multiple parameters are separated by commas (e.g., `id=0,svc=0,char=1` or `id=0,svc=0,char=1,desc=0,fmt=asc`)
   - Returns `OK` immediately if read started
-  - On success sends `GATTREAD id=<slot>,status=OK,data=<hex>|"<ascii>"` asynchronously with the read data
-  - On error sends `GATTREAD id=<slot>,status=ERROR,err=<code>` asynchronously
+  - On success sends `GATTRD id=<slot>,status=OK,data=<hex>|"<ascii>"` asynchronously with the read data
+  - On error sends `GATTRD id=<slot>,status=ERROR,err=<code>` asynchronously
   - Example: `AT+GATTREAD id=0,svc=0,char=1` reads characteristic value at service 0, characteristic 1 (returns hex format)
   - Example: `AT+GATTREAD id=0,svc=0,char=1,fmt=asc` reads characteristic value at service 0, characteristic 1 (returns ASCII format)
   - Example: `AT+GATTREAD id=0,svc=0,char=1,desc=0` reads descriptor 0 of characteristic 1 in service 0
@@ -293,8 +300,8 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - For `fmt=asc`: ASCII string in double quotes, can contain spaces (e.g., `data="Hello World"`)
   - Multiple parameters are separated by commas (e.g., `id=0,svc=0,char=1,data=010203` or `id=0,svc=0,char=1,fmt=asc,data="Hello"`)
   - Returns `OK` immediately if write started
-  - On success sends `GATTWRITE id=<slot>,status=OK` asynchronously
-  - On error sends `GATTWRITE id=<slot>,status=ERROR,err=<code>` asynchronously
+  - On success sends `GATTWR id=<slot>,status=OK` asynchronously
+  - On error sends `GATTWR id=<slot>,status=ERROR,err=<code>` asynchronously
   - The write method (with response vs. without response) is automatically selected based on the characteristic's properties
   - Example: `AT+GATTWRITE id=0,svc=0,char=1,data=010203` writes bytes 0x01, 0x02, 0x03 to characteristic value at service 0, characteristic 1
   - Example: `AT+GATTWRITE id=0,svc=0,char=1,fmt=asc,data="Hello"` writes the ASCII string "Hello" to characteristic value at service 0, characteristic 1
@@ -314,7 +321,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
     - `asc` - Notification payloads are emitted as ASCII strings with quotes (`data="<ascii>"`), escaping non-printable bytes as `\xXX`
   - Requires the characteristic to expose a Client Characteristic Configuration descriptor (`0x2902`)
   - Returns `OK` immediately if the subscription is queued
-  - On success sends `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ON,type=<mode>` asynchronously
+  - On success sends `GATTSUB id=<slot>,svc=<n>,char=<n>,status=SUB,type=<mode>` asynchronously
   - On subscription failure sends `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ERROR,err=<code>`
   - Incoming notifications/indications are reported asynchronously as `GATTN ...` events (see below)
 - `AT+GATTSUBX id=<slot>,svc=<n>,char=<n>` - Unsubscribe from notifications/indications for a characteristic value
@@ -351,7 +358,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
      - Data received from the TX characteristic is forwarded directly to UART as raw bytes (no formatting)
      - Data received from UART is forwarded directly to the RX characteristic as raw bytes (no AT command parsing)
      - AT command parsing is disabled while VSP mode is active
-     - Normal GATT messages (e.g., `GATTWRITE`, `GATTSUB`) are suppressed in VSP mode
+     - Normal GATT messages (e.g., `GATTWR`, `GATTSUB`) are suppressed in VSP mode
      - Only error messages are shown if something goes wrong
      - VSP mode remains active until the connection is disconnected or the subscription is removed
      - On disconnect or subscription removal, sends `VSP_MODE_INACTIVE id=<slot>,reason=<reason>` asynchronously
@@ -532,6 +539,20 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Returns `ERROR` if registration fails (e.g., invalid composition, memory error)
   - **Note**: Once registered, services cannot be modified. To change the GATT table, services must be unregistered first (feature to be implemented)
   - **Example**: `AT+GATTSREG` registers all composed services
+- `AT+GATTSUPD svc=<n>,char=<n>[,fmt=hex|asc],data=<hex|"ASCII">` - Update a characteristic value on the GATT server
+  - `svc=<n>` - Service index (from GATT table, mandatory)
+  - `char=<n>` - Characteristic index within the service (mandatory)
+  - `fmt=hex|asc` - Optional format specifier (default: `hex`)
+    - `fmt=hex` - Data is provided as an ASCII hex string (e.g., `data=010203`)
+    - `fmt=asc` - Data is provided as an ASCII string in double quotes (e.g., `data="Hello World"`)
+  - `data=<hex>` or `data="<ASCII>"` - Data to update (mandatory)
+    - For `fmt=hex` (default): ASCII hex string (e.g., `data=010203` for bytes 0x01, 0x02, 0x03)
+    - For `fmt=asc`: ASCII string in double quotes, can contain spaces (e.g., `data="Hello World"`)
+  - The service must be registered (via `AT+GATTSREG`) before updating characteristic values
+  - If the characteristic supports notifications or indications, subscribed clients will automatically receive the updated value
+  - Returns `OK` on success, `ERROR` if the service/characteristic is not found, not registered, or if data parsing fails
+  - Example: `AT+GATTSUPD svc=0,char=0,data=010203` - Update characteristic 0 in service 0 with hex data
+  - Example: `AT+GATTSUPD svc=0,char=0,fmt=asc,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
 
 
 ### Asynchronous Events
@@ -541,21 +562,56 @@ This project implements an interrupt-driven AT command interface over UART, prov
 - `CONNECTED id=<slot>,mac=<addr>` - Sent when a connection attempt succeeds
 - `DISCONNECTED id=<slot>,reason=0x<reason>` - Sent when a connection is terminated
 - `MTU_CHANGED id=<slot>,mtu=<size>` - Sent when MTU exchange completes successfully, indicating the negotiated MTU size (the minimum of what both devices support)
+- `PHY_CHANGED id=<slot>,tx_phy=<phy>,rx_phy=<phy>` - Sent when the PHY (Physical Layer) changes for a connection
+  - `id=<slot>` - Connection slot index
+  - `tx_phy=<phy>` - Transmit PHY: `1mphy` (1 Mbps), `2mphy` (2 Mbps), or `lecoded` (Coded PHY)
+  - `rx_phy=<phy>` - Receive PHY: `1mphy` (1 Mbps), `2mphy` (2 Mbps), or `lecoded` (Coded PHY)
+  - Example: `PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy` - PHY updated to 2 Mbps for both transmit and receive
 - `Could not initiate connection to <addr> (id=<slot> err=<errorcode>)` - Sent when `bt_conn_le_create()` fails immediately
 - `Could not connect to <addr> (id=<slot> err=<errorcode>)` - Sent when the controller reports a failed connection attempt
 
-#### GATT Events
+#### GATT Client Events
 
 - `GATT id=<slot>,status=OK,services=<count>,chars=<count>,descs=<count>` (plus the printed GATT table hierarchy and an `ENDGATT` marker) - Sent when `AT+GATTQUERY` completes successfully
 - `GATT id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTQUERY` fails or is aborted
-- `GATTREAD id=<slot>,status=OK,data=<hex>|"<ascii>"` - Sent when `AT+GATTREAD` completes successfully, contains the read data as a hex string or ASCII string in double quotes (depending on `fmt` parameter)
-- `GATTREAD id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTREAD` fails
-- `GATTWRITE id=<slot>,status=OK` - Sent when `AT+GATTWRITE` completes successfully
-- `GATTWRITE id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTWRITE` fails
-- `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ON,type=<mode>` - Sent when `AT+GATTSUB` enables notifications/indications
+- `GATTRD id=<slot>,status=OK,data=<hex>|"<ascii>"` - Sent when `AT+GATTREAD` completes successfully, contains the read data as a hex string or ASCII string in double quotes (depending on `fmt` parameter)
+- `GATTRD id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTREAD` fails
+- `GATTWR id=<slot>,status=OK` - Sent when `AT+GATTWRITE` completes successfully
+- `GATTWR id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTWRITE` fails
+- `GATTSUB id=<slot>,svc=<n>,char=<n>,status=SUB,type=<mode>` - Sent when `AT+GATTSUB` enables notifications/indications
 - `GATTSUB id=<slot>,svc=<n>,char=<n>,status=ERROR,err=<code>` - Sent when a subscription attempt fails
 - `GATTN id=<slot>,svc=<n>,char=<n>,type=<mode>,data=<hex|"ascii">` - Sent when a subscribed characteristic produces a notification or indication (format depends on `fmt` when subscribing)
 - `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` - Sent when a subscription is removed (either locally or by the peer)
+
+#### GATT Server Events
+
+- `GATTSWR id=<slot>,svc=<n>,char=<n>[,desc=<n>],wr=<wrc|wrr>,data=<hex>` - Sent when a GATT client writes to a characteristic or descriptor on the GATT server
+  - `id=<slot>` - Connection slot index where the write occurred
+  - `svc=<n>` - Service index (from GATT table)
+  - `char=<n>` - Characteristic index within the service
+  - `desc=<n>` - Optional descriptor index within the characteristic (only present for descriptor writes)
+  - `wr=<wrc|wrr>` - Write type: `wrc` for write command (write without response), `wrr` for write request (write with response)
+  - `data=<hex>` - The written data as a hexadecimal string
+  - Example: `GATTSWR id=0,svc=0,char=1,wr=wrr,data=010203` - Write request to characteristic 1 in service 0
+  - Example: `GATTSWR id=0,svc=0,char=1,desc=0,wr=wrc,data=FF00` - Write command to descriptor 0 of characteristic 1 in service 0
+
+- `GATTSRD id=<slot>,svc=<n>,char=<n>[,desc=<n>],data=<hex>` - Sent when a GATT client reads a characteristic or descriptor on the GATT server (only if `gattsrd_event` setting is enabled)
+  - `id=<slot>` - Connection slot index where the read occurred
+  - `svc=<n>` - Service index (from GATT table)
+  - `char=<n>` - Characteristic index within the service
+  - `desc=<n>` - Optional descriptor index within the characteristic (only present for descriptor reads)
+  - `data=<hex>` - The data that was read, in hex format (full characteristic/descriptor value, up to 512 bytes)
+  - Example: `GATTSRD id=0,svc=0,char=1,data=010203` - Read from characteristic 1 in service 0
+  - Example: `GATTSRD id=0,svc=0,char=1,desc=0,data=FF00` - Read from descriptor 0 of characteristic 1 in service 0
+
+- `GATTSN id=<slot>,svc=<n>,char=<n>,action=<sub|unsub>,type=<none|not|ind>` - Sent when a GATT client subscribes to or unsubscribes from notifications or indications for a characteristic
+  - `id=<slot>` - Connection slot index
+  - `svc=<n>` - Service index (from GATT table)
+  - `char=<n>` - Characteristic index within the service
+  - `action=<sub|unsub>` - Action: `sub` for subscribe, `unsub` for unsubscribe
+  - `type=<none|not|ind>` - Subscription type: `none` for disabled, `not` for notifications, `ind` for indications
+  - Example: `GATTSN id=0,svc=0,char=0,action=sub,type=not` - Client subscribed to notifications for characteristic 0 in service 0
+  - Example: `GATTSN id=0,svc=0,char=0,action=unsub,type=ind` - Client unsubscribed from indications for characteristic 0 in service 0
 
 #### Pairing/Bonding Events
 
