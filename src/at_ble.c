@@ -2758,8 +2758,30 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	struct conn_slot *slot = conn_slot_find_by_conn(conn);
 	char mac_str[13];
 
+	/* If slot doesn't exist, this is an incoming connection (peripheral role) */
+	/* Allocate a slot and populate it with the remote address */
 	if (slot == NULL) {
-		return;
+		uint8_t slot_id;
+		slot = conn_slot_alloc(&slot_id);
+		if (slot == NULL) {
+			/* No free slots - connection cannot be tracked */
+			return;
+		}
+
+		/* Get remote address from connection */
+		const bt_addr_le_t *remote_addr = bt_conn_get_dst(conn);
+		if (remote_addr != NULL) {
+			memcpy(slot->mac, remote_addr->a.val, 6);
+			slot->addr_type = remote_addr->type;
+		} else {
+			/* Fallback: zero MAC if we can't get it */
+			memset(slot->mac, 0, 6);
+			slot->addr_type = 0;
+		}
+
+		/* Set connection pointer */
+		slot->conn = conn;
+		slot->pending = false; /* Not pending since connection already established */
 	}
 
 	format_mac_string(slot->mac, mac_str, sizeof(mac_str));

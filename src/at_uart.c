@@ -131,8 +131,8 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 						at_ble_vsp_trigger_uart_forward();
 					} else {
 						/* Normal mode: submit work to process the received data */
-						k_work_submit(&at_uart_process_work);
-					}
+					k_work_submit(&at_uart_process_work);
+				}
 				}
 			}
 		}
