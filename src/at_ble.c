@@ -743,7 +743,12 @@ static int parse_adv_autostart(const char *value, char *adv_type_str, size_t adv
 	memcpy(adv_type_str, value, adv_type_len);
 	adv_type_str[adv_type_len] = '\0';
 
-	/* Validate adv_type */
+	/* Convert to uppercase for consistency */
+	for (size_t i = 0; i < adv_type_len; i++) {
+		adv_type_str[i] = (char)toupper((unsigned char)adv_type_str[i]);
+	}
+
+	/* Validate adv_type (case-insensitive check, but we've already converted to uppercase) */
 	if (strcmp(adv_type_str, "ADV_IND") != 0 &&
 	    strcmp(adv_type_str, "ADV_DIRECT_IND") != 0 &&
 	    strcmp(adv_type_str, "ADV_SCAN_IND") != 0 &&
@@ -4161,6 +4166,33 @@ int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const c
 		return -EINVAL; /* Invalid format */
 	}
 
+	/* BLE advertising data requires UUIDs to be in little-endian byte order */
+	/* AD types: 0x02=Incomplete 16-bit, 0x03=Complete 16-bit, 0x06=Incomplete 128-bit, 0x07=Complete 128-bit */
+	if (type == 0x02 || type == 0x03) {
+		/* 16-bit UUIDs: swap byte pairs (little-endian) */
+		if (data_len % 2 != 0) {
+			return -EINVAL; /* Must be multiple of 2 bytes */
+		}
+		for (size_t i = 0; i < data_len; i += 2) {
+			uint8_t tmp = data_buf[i];
+			data_buf[i] = data_buf[i + 1];
+			data_buf[i + 1] = tmp;
+		}
+	} else if (type == 0x06 || type == 0x07) {
+		/* 128-bit UUIDs: reverse entire 16-byte UUIDs (little-endian) */
+		if (data_len % 16 != 0) {
+			return -EINVAL; /* Must be multiple of 16 bytes */
+		}
+		for (size_t uuid_idx = 0; uuid_idx < data_len; uuid_idx += 16) {
+			/* Reverse bytes within each 16-byte UUID */
+			for (size_t i = 0; i < 8; i++) {
+				uint8_t tmp = data_buf[uuid_idx + i];
+				data_buf[uuid_idx + i] = data_buf[uuid_idx + 15 - i];
+				data_buf[uuid_idx + 15 - i] = tmp;
+			}
+		}
+	}
+
 	/* Add element and get index */
 	int index = adv_add_element(is_scan_response, type, data_buf, data_len);
 	if (index < 0) {
@@ -4208,10 +4240,28 @@ int at_ble_adv_change(bool is_scan_response, size_t index, const char *fmt, cons
 	uint8_t data_buf[AT_BLE_MAX_ADV_ELEMENT_DATA_LEN];
 	size_t data_len = 0;
 	int err;
+	struct adv_element *elements;
+	size_t *count;
 
 	if (fmt == NULL || data_str == NULL) {
 		return -EINVAL;
 	}
+
+	/* Get element array to access type */
+	if (is_scan_response) {
+		elements = scan_data;
+		count = &scan_data_count;
+	} else {
+		elements = adv_data;
+		count = &adv_data_count;
+	}
+
+	/* Validate index */
+	if (index >= *count) {
+		return -EINVAL;
+	}
+
+	uint8_t type = elements[index].type;
 
 	/* Parse data based on format */
 	if (strcmp(fmt, "hex") == 0) {
@@ -4226,6 +4276,33 @@ int at_ble_adv_change(bool is_scan_response, size_t index, const char *fmt, cons
 		}
 	} else {
 		return -EINVAL; /* Invalid format */
+	}
+
+	/* BLE advertising data requires UUIDs to be in little-endian byte order */
+	/* AD types: 0x02=Incomplete 16-bit, 0x03=Complete 16-bit, 0x06=Incomplete 128-bit, 0x07=Complete 128-bit */
+	if (type == 0x02 || type == 0x03) {
+		/* 16-bit UUIDs: swap byte pairs (little-endian) */
+		if (data_len % 2 != 0) {
+			return -EINVAL; /* Must be multiple of 2 bytes */
+		}
+		for (size_t i = 0; i < data_len; i += 2) {
+			uint8_t tmp = data_buf[i];
+			data_buf[i] = data_buf[i + 1];
+			data_buf[i + 1] = tmp;
+		}
+	} else if (type == 0x06 || type == 0x07) {
+		/* 128-bit UUIDs: reverse entire 16-byte UUIDs (little-endian) */
+		if (data_len % 16 != 0) {
+			return -EINVAL; /* Must be multiple of 16 bytes */
+		}
+		for (size_t uuid_idx = 0; uuid_idx < data_len; uuid_idx += 16) {
+			/* Reverse bytes within each 16-byte UUID */
+			for (size_t i = 0; i < 8; i++) {
+				uint8_t tmp = data_buf[uuid_idx + i];
+				data_buf[uuid_idx + i] = data_buf[uuid_idx + 15 - i];
+				data_buf[uuid_idx + 15 - i] = tmp;
+			}
+		}
 	}
 
 	/* Change element */

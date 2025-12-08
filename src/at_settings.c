@@ -581,11 +581,11 @@ static int validate_adv_autostart_value(const char *value)
 	memcpy(adv_type, value, adv_type_len);
 	adv_type[adv_type_len] = '\0';
 
-	/* Validate adv_type */
-	if (strcmp(adv_type, "ADV_IND") != 0 &&
-	    strcmp(adv_type, "ADV_DIRECT_IND") != 0 &&
-	    strcmp(adv_type, "ADV_SCAN_IND") != 0 &&
-	    strcmp(adv_type, "ADV_NONCONN_IND") != 0) {
+	/* Validate adv_type (case-insensitive) */
+	if (strcasecmp(adv_type, "ADV_IND") != 0 &&
+	    strcasecmp(adv_type, "ADV_DIRECT_IND") != 0 &&
+	    strcasecmp(adv_type, "ADV_SCAN_IND") != 0 &&
+	    strcasecmp(adv_type, "ADV_NONCONN_IND") != 0) {
 		return -EINVAL;
 	}
 
