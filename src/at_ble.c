@@ -5036,18 +5036,20 @@ int at_ble_gatts_update_char(uint16_t svc_index, uint16_t char_index, const char
 				}
 
 				/* Check if this connection has a subscription in the CCCD cfg array */
+				struct bt_conn_info info;
+				if (bt_conn_get_info(slot->conn, &info) != 0) {
+					continue;
+				}
+				uint8_t local_id = info.id;
 				const bt_addr_le_t *conn_addr = bt_conn_get_dst(slot->conn);
 				if (conn_addr == NULL) {
 					continue;
 				}
-
-				uint8_t conn_id = bt_conn_index(slot->conn);
 				uint16_t conn_value = 0;
 
 				for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
-					if ((bt_addr_le_cmp(&ccc_data->cfg[j].peer, conn_addr) == 0 &&
-					     ccc_data->cfg[j].id == conn_id) ||
-					    (ccc_data->cfg[j].id == conn_id && ccc_data->cfg[j].value != 0)) {
+					if (ccc_data->cfg[j].id == local_id &&
+					    bt_addr_le_cmp(&ccc_data->cfg[j].peer, conn_addr) == 0) {
 						conn_value = ccc_data->cfg[j].value;
 						break;
 					}
@@ -5860,7 +5862,12 @@ static void gatt_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value
 			continue;
 		}
 
-		/* Get the connection's address */
+		/* Get connection info (local identity + peer) */
+		struct bt_conn_info info;
+		if (bt_conn_get_info(slot->conn, &info) != 0) {
+			continue;
+		}
+		uint8_t local_id = info.id;
 		const bt_addr_le_t *addr = bt_conn_get_dst(slot->conn);
 		if (addr == NULL) {
 			continue;
@@ -5872,8 +5879,8 @@ static void gatt_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value
 		for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
 			/* Check if this cfg entry matches the connection */
 			/* Compare peer address and local identity */
-			if (bt_addr_le_cmp(&ccc_data->cfg[j].peer, addr) == 0 &&
-			    ccc_data->cfg[j].id == bt_conn_index(slot->conn)) {
+			if (ccc_data->cfg[j].id == local_id &&
+			    bt_addr_le_cmp(&ccc_data->cfg[j].peer, addr) == 0) {
 				conn_value = ccc_data->cfg[j].value;
 				found_cfg = true;
 				break;
@@ -5918,8 +5925,15 @@ static void gatt_server_cleanup_ccc_for_conn(struct bt_conn *conn)
 	}
 
 	/* Get connection info before it's invalidated */
-	uint8_t conn_id = bt_conn_index(conn);
+	struct bt_conn_info info;
+	if (bt_conn_get_info(conn, &info) != 0) {
+		return;
+	}
+	uint8_t local_id = info.id;
 	const bt_addr_le_t *conn_addr = bt_conn_get_dst(conn);
+	if (conn_addr == NULL) {
+		return;
+	}
 
 	/* Iterate through all registered services */
 	struct gatt_server_service *svc = gatt_server_services;
@@ -5940,9 +5954,9 @@ static void gatt_server_cleanup_ccc_for_conn(struct bt_conn *conn)
 					if (ccc_data != NULL) {
 						/* Clear cfg entries that match this connection */
 						for (size_t j = 0; j < BT_GATT_CCC_MAX; j++) {
-							/* Match by connection ID (preferred) or by address */
-							if ((ccc_data->cfg[j].id == conn_id) ||
-							    (conn_addr != NULL && 
+							/* Match by local identity and peer address */
+							if (ccc_data->cfg[j].id == local_id &&
+							    (conn_addr != NULL &&
 							     bt_addr_le_cmp(&ccc_data->cfg[j].peer, conn_addr) == 0)) {
 								/* Clear this cfg entry */
 								memset(&ccc_data->cfg[j], 0, sizeof(ccc_data->cfg[j]));
