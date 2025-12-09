@@ -129,6 +129,15 @@ static void at_process_command(const char *cmd)
 			param_str++;
 		}
 
+		/* If "ATI ?" is requested, list available info keys */
+		if (*param_str == '?') {
+			static const char info_keys[] =
+				"name, board, app_ver, zep_ver, ble_mac, phys, "
+				"max_conn, max_paired, max_mtu";
+			at_uart_send_line(info_keys);
+			return;
+		}
+
 		/* Check if there's a parameter */
 		if (*param_str == '\0') {
 			at_uart_send_line("ERROR");

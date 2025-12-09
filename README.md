@@ -15,7 +15,8 @@ This project implements an interrupt-driven AT command interface over UART, prov
 
 #### Get System Information
 
-- `AT I <name>` or `ATI<name>` - Get information/configuration (parameter required, case-insensitive)
+- `AT I ?` or `ATI ?` - List all available info keys (comma-separated)
+- `AT I <name>` or `ATI<name>` - Get information/configuration (parameter required, case-insensitive; use `?` to list keys)
   - General information:
      - `name` - Returns identifier string
      - `board` - Returns board identifier
