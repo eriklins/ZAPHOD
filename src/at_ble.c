@@ -29,6 +29,8 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/devicetree.h>
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/kernel.h>
 
@@ -295,6 +297,78 @@ static uint8_t vsp_svc_check_slot_id;
 
 /* VSP UART → RX characteristic forwarding work */
 static struct k_work_delayable vsp_uart_forward_work;
+
+/* GPIO connection indicator configuration */
+/* Declare all possible GPIO controllers at compile time */
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio0))
+static const struct device *gpio_controllers[10] = {
+	[0] = DEVICE_DT_GET(DT_NODELABEL(gpio0)),
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio1))
+	[1] = DEVICE_DT_GET(DT_NODELABEL(gpio1)),
+#else
+	[1] = NULL,
+#endif
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio2))
+	[2] = DEVICE_DT_GET(DT_NODELABEL(gpio2)),
+#else
+	[2] = NULL,
+#endif
+	[3] = NULL,
+	[4] = NULL,
+	[5] = NULL,
+	[6] = NULL,
+	[7] = NULL,
+	[8] = NULL,
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio9))
+	[9] = DEVICE_DT_GET(DT_NODELABEL(gpio9)),
+#else
+	[9] = NULL,
+#endif
+};
+#elif DT_NODE_EXISTS(DT_NODELABEL(gpio1))
+static const struct device *gpio_controllers[10] = {
+	[0] = NULL,
+	[1] = DEVICE_DT_GET(DT_NODELABEL(gpio1)),
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio2))
+	[2] = DEVICE_DT_GET(DT_NODELABEL(gpio2)),
+#else
+	[2] = NULL,
+#endif
+	[3] = NULL,
+	[4] = NULL,
+	[5] = NULL,
+	[6] = NULL,
+	[7] = NULL,
+	[8] = NULL,
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio9))
+	[9] = DEVICE_DT_GET(DT_NODELABEL(gpio9)),
+#else
+	[9] = NULL,
+#endif
+};
+#else
+static const struct device *gpio_controllers[10] = {
+	[0] = NULL, [1] = NULL, [2] = NULL, [3] = NULL, [4] = NULL,
+	[5] = NULL, [6] = NULL, [7] = NULL, [8] = NULL, [9] = NULL,
+};
+#endif
+
+struct gpio_conn_config {
+	bool enabled;
+	const struct device *gpio_dev;
+	uint8_t pin;
+	bool active_high; /* true for hi, false for lo */
+};
+
+static struct gpio_conn_config gpio_conn_cfg = {
+	.enabled = false,
+	.gpio_dev = NULL,
+	.pin = 0,
+	.active_high = true,
+};
+
+/* Count of active connections (for GPIO indicator) */
+static uint8_t active_connection_count = 0;
 
 static struct bond_list_data bond_list_result;
 
@@ -785,6 +859,123 @@ void at_ble_apply_gattsrd_event_setting(void)
 	}
 }
 
+/* Update GPIO connection indicator state */
+static void update_gpio_conn_indicator(void)
+{
+	if (!gpio_conn_cfg.enabled || gpio_conn_cfg.gpio_dev == NULL) {
+		return;
+	}
+
+	/* Determine desired state: active if any connections, inactive otherwise */
+	bool any_connected = (active_connection_count > 0);
+	bool desired_state = gpio_conn_cfg.active_high ? any_connected : !any_connected;
+
+	/* Set GPIO pin */
+	gpio_pin_set(gpio_conn_cfg.gpio_dev, gpio_conn_cfg.pin, desired_state ? 1 : 0);
+}
+
+/* Apply gpio_conn setting from ATS configuration */
+void at_ble_apply_gpio_conn_setting(void)
+{
+	char gpio_conn_str[16];
+	int ret = at_settings_get_string("gpio_conn", gpio_conn_str, sizeof(gpio_conn_str));
+
+	/* Disable previous configuration if any */
+	if (gpio_conn_cfg.enabled && gpio_conn_cfg.gpio_dev != NULL) {
+		/* Set pin to inactive state before disabling */
+		bool inactive_state = gpio_conn_cfg.active_high ? 0 : 1;
+		gpio_pin_set(gpio_conn_cfg.gpio_dev, gpio_conn_cfg.pin, inactive_state);
+		gpio_conn_cfg.enabled = false;
+		gpio_conn_cfg.gpio_dev = NULL;
+	}
+
+	/* Default: disabled */
+	if (ret < 0) {
+		return;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(gpio_conn_str, "none") == 0) {
+		return;
+	}
+
+	/* Parse format: <controller>.<pin>|hi|lo */
+	const char *dot_pos = strchr(gpio_conn_str, '.');
+	const char *pipe_pos = strchr(gpio_conn_str, '|');
+	if (dot_pos == NULL || pipe_pos == NULL || dot_pos >= pipe_pos) {
+		printk("Invalid gpio_conn format\n");
+		return;
+	}
+
+	/* Extract controller number */
+	size_t controller_len = (size_t)(dot_pos - gpio_conn_str);
+	if (controller_len == 0 || controller_len >= 8) {
+		printk("Invalid gpio_conn controller\n");
+		return;
+	}
+	char controller_str[8];
+	memcpy(controller_str, gpio_conn_str, controller_len);
+	controller_str[controller_len] = '\0';
+
+	char *endptr;
+	unsigned long controller_num = strtoul(controller_str, &endptr, 10);
+	if (*endptr != '\0' || controller_num >= ARRAY_SIZE(gpio_controllers)) {
+		printk("Invalid gpio_conn controller number\n");
+		return;
+	}
+
+	/* Extract pin number */
+	size_t pin_len = (size_t)(pipe_pos - dot_pos - 1);
+	if (pin_len == 0 || pin_len >= 8) {
+		printk("Invalid gpio_conn pin\n");
+		return;
+	}
+	char pin_str[8];
+	memcpy(pin_str, dot_pos + 1, pin_len);
+	pin_str[pin_len] = '\0';
+
+	unsigned long pin_num = strtoul(pin_str, &endptr, 10);
+	if (*endptr != '\0' || pin_num > 255) {
+		printk("Invalid gpio_conn pin number\n");
+		return;
+	}
+
+	/* Extract polarity */
+	const char *polarity_str = pipe_pos + 1;
+	bool active_high = false;
+	if (strcasecmp(polarity_str, "hi") == 0) {
+		active_high = true;
+	} else if (strcasecmp(polarity_str, "lo") == 0) {
+		active_high = false;
+	} else {
+		printk("Invalid gpio_conn polarity (must be hi or lo)\n");
+		return;
+	}
+
+	/* Get GPIO controller device */
+	const struct device *gpio_dev = gpio_controllers[controller_num];
+	if (gpio_dev == NULL || !device_is_ready(gpio_dev)) {
+		printk("GPIO controller %lu not available\n", controller_num);
+		return;
+	}
+
+	/* Configure GPIO pin as output */
+	int err = gpio_pin_configure(gpio_dev, (uint8_t)pin_num, GPIO_OUTPUT_INACTIVE);
+	if (err != 0) {
+		printk("Failed to configure GPIO %lu.%lu (err %d)\n", controller_num, pin_num, err);
+		return;
+	}
+
+	/* Store configuration */
+	gpio_conn_cfg.enabled = true;
+	gpio_conn_cfg.gpio_dev = gpio_dev;
+	gpio_conn_cfg.pin = (uint8_t)pin_num;
+	gpio_conn_cfg.active_high = active_high;
+
+	/* Update GPIO state based on current connection count */
+	update_gpio_conn_indicator();
+}
+
 /* Parse adv_autostart setting value */
 static int parse_adv_autostart(const char *value, char *adv_type_str, size_t adv_type_str_size, uint32_t *interval_ms)
 {
@@ -944,6 +1135,9 @@ int at_ble_init(void)
 
 	/* Apply gattsrd_event setting */
 	at_ble_apply_gattsrd_event_setting();
+
+	/* Apply gpio_conn setting */
+	at_ble_apply_gpio_conn_setting();
 
 	k_work_init_delayable(&scan_timeout_work, scan_timeout_handler);
 	k_work_init(&scan_result_work, process_scan_result_work);
@@ -2972,6 +3166,10 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		slot->handle = AT_BLE_INVALID_HANDLE;
 	}
 
+	/* Update connection count for GPIO indicator */
+	active_connection_count++;
+	update_gpio_conn_indicator();
+
 	char ok_msg[96];
 	snprintf(ok_msg, sizeof(ok_msg), "CONNECTED id=%u,mac=%s", slot->id, mac_str);
 	at_uart_send_line(ok_msg);
@@ -3027,6 +3225,14 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	/* Clean up CCCD cfg entries for this connection before resetting the slot */
 	gatt_server_cleanup_ccc_for_conn(conn);
+
+	/* Update connection count for GPIO indicator */
+	if (slot->in_use) {
+		if (active_connection_count > 0) {
+			active_connection_count--;
+		}
+		update_gpio_conn_indicator();
+	}
 
 	conn_slot_reset(slot);
 }

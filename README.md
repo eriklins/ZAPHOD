@@ -46,7 +46,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
 - `AT S ?` or `ATS ?` - List all available configuration parameter names
   - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
-  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, adv_autostart, gattsrd_event`
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, adv_autostart, gattsrd_event, gpio_conn`
 - `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success
@@ -117,6 +117,15 @@ This project implements an interrupt-driven AT command interface over UART, prov
      - Example: `ATS gattsrd_event=?` returns the current setting
      - Example: `ATS gattsrd_event=y` enables GATTSRD events
      - Example: `ATS gattsrd_event=n` disables GATTSRD events
+  - `gpio_conn` - Drive a GPIO based on connection activity (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
+     - `none` - Disabled (no GPIO driven, default)
+     - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high while at least one BLE connection is active (central or peripheral role), drive low when no connections are active
+     - `<controller>.<pin>|lo` - Configure GPIO `<controller>.<pin>` as output, drive low while at least one BLE connection is active, drive high when no connections are active
+     - The GPIO controller number corresponds to the devicetree node label (e.g., `gpio0`, `gpio1`, `gpio9`)
+     - Example: `ATS gpio_conn=?` returns the current setting
+     - Example: `ATS gpio_conn=1.14|hi` drives GPIO controller 1, pin 14 high when any BLE connection exists, low otherwise
+     - Example: `ATS gpio_conn=9.0|lo` drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise
+     - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
 
 ### BLE Central Role Commands
 

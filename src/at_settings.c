@@ -211,6 +211,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.default_value = "n",
 		.max_len = 2, /* "y" or "n" + null terminator */
 	},
+	{
+		.name = "gpio_conn",
+		.default_value = "none",
+		.max_len = 16, /* e.g., "9.0|hi" or "1.14|lo" */
+	},
 };
 
 /* Helper function to find string setting metadata */
@@ -669,6 +674,76 @@ static int validate_iocap_value(const char *value)
 	return 0;
 }
 
+/* Validate gpio_conn value - format: none or <controller>.<pin>|hi|lo */
+static int validate_gpio_conn_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(value, "none") == 0) {
+		return 0;
+	}
+
+	/* Must be in format <controller>.<pin>|hi|lo */
+	/* Find the pipe separator */
+	const char *pipe_pos = strchr(value, '|');
+	if (pipe_pos == NULL) {
+		return -EINVAL;
+	}
+
+	/* Extract controller.pin (before pipe) */
+	const char *dot_pos = strchr(value, '.');
+	if (dot_pos == NULL || dot_pos >= pipe_pos) {
+		return -EINVAL;
+	}
+
+	/* Extract controller number */
+	size_t controller_len = (size_t)(dot_pos - value);
+	if (controller_len == 0 || controller_len >= 8) {
+		return -EINVAL;
+	}
+	char controller_str[8];
+	memcpy(controller_str, value, controller_len);
+	controller_str[controller_len] = '\0';
+
+	/* Extract pin number */
+	size_t pin_len = (size_t)(pipe_pos - dot_pos - 1);
+	if (pin_len == 0 || pin_len >= 8) {
+		return -EINVAL;
+	}
+	char pin_str[8];
+	memcpy(pin_str, dot_pos + 1, pin_len);
+	pin_str[pin_len] = '\0';
+
+	/* Validate controller is a number */
+	char *endptr;
+	unsigned long controller = strtoul(controller_str, &endptr, 10);
+	if (*endptr != '\0' || controller > 255) {
+		return -EINVAL;
+	}
+
+	/* Validate pin is a number */
+	unsigned long pin = strtoul(pin_str, &endptr, 10);
+	if (*endptr != '\0' || pin > 255) {
+		return -EINVAL;
+	}
+
+	/* Extract polarity (after pipe) */
+	const char *polarity_str = pipe_pos + 1;
+	if (*polarity_str == '\0') {
+		return -EINVAL;
+	}
+
+	/* Validate polarity is hi or lo (case-insensitive) */
+	if (strcasecmp(polarity_str, "hi") != 0 && strcasecmp(polarity_str, "lo") != 0) {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 int at_settings_set_string(const char *name, const char *value)
 {
 	char full_name[64];
@@ -722,6 +797,11 @@ int at_settings_set_string(const char *name, const char *value)
 		}
 	} else if (strcmp(name, "gattsrd_event") == 0) {
 		err = validate_bondable_value(value);
+		if (err < 0) {
+			return err;
+		}
+	} else if (strcmp(name, "gpio_conn") == 0) {
+		err = validate_gpio_conn_value(value);
 		if (err < 0) {
 			return err;
 		}
@@ -862,6 +942,17 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			pos += val_len;
 		}
 		buffer[pos] = '\0';
+		return 0;
+	}
+
+	/* Handle gpio_conn allowed values */
+	if (strcmp(name, "gpio_conn") == 0) {
+		/* Return format description */
+		if (buffer_size < 32) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "none|<controller>.<pin>|hi|lo", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}
 

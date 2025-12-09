@@ -376,7 +376,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "vsp_rx_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_wr_mode") == 0 ||
 					  strcmp(name_buf, "adv_autostart") == 0 ||
-					  strcmp(name_buf, "gattsrd_event") == 0);
+					  strcmp(name_buf, "gattsrd_event") == 0 ||
+					  strcmp(name_buf, "gpio_conn") == 0);
 
 		/* Check if it's a range query (name?) */
 		if (*name_end == '?') {
@@ -471,6 +472,10 @@ static void at_process_command(const char *cmd)
 				/* If gattsrd_event was changed, apply the new setting */
 				if (strcmp(name_buf, "gattsrd_event") == 0) {
 					at_ble_apply_gattsrd_event_setting();
+				}
+				/* If gpio_conn was changed, apply the new setting */
+				if (strcmp(name_buf, "gpio_conn") == 0) {
+					at_ble_apply_gpio_conn_setting();
 				}
 				at_uart_send_line("OK");
 				return;
