@@ -4,7 +4,24 @@ A Zephyr-based AT command interface application for BLE modules.
 
 ## Overview
 
-This project implements an interrupt-driven AT command interface over UART, providing a clean API for controlling and querying a BLE module. The implementation uses a work queue architecture for asynchronous command processing, ensuring responsive operation even during long-running tasks.
+This project implements a Zephyr-based BLE firmware with two primary operating modes:
+
+- **AT Command Mode (default):** A rich AT command interface over UART for configuration, control, and event reporting. Commands cover scanning/connecting, GATT client/server operations, advertising data management, bonding and security, PHY requests, GPIO-driven connection indicator, and more. The design is interrupt-driven with work queues to keep the UART responsive even while BLE procedures run.
+- **VSP (Virtual Serial Port) Mode:** A transparent UART-over-BLE data path using a configurable VSP service/characteristics. VSP works in both roles:
+  - **Central VSP:** The device connects to a peer hosting the VSP service; UART data is bridged to/from the peer’s VSP RX/TX characteristics (notifications/indications for TX, writes for RX).
+  - **Peripheral VSP:** The device hosts the VSP service itself (UUIDs configurable via ATS). Peers subscribe to TX (notify/indicate/read) and write to RX; UART traffic is bridged both directions.
+
+Key capabilities
+- BLE central & peripheral roles with concurrent connections.
+- GATT client: discover, read, write, subscribe (notify/indicate), MTU exchange.
+- GATT server: dynamic services/characteristics, CCC handling, read/write events, configurable VSP hosting, configurable TX properties (`rd|not|ind`) and write mode preference.
+- ATS settings: persistent configuration for advertising, scanning, PHY, security, VSP UUIDs/props, GPIO connection indicator, and more.
+- Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.
+- UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.
+
+Modes at a glance
+- AT Command Mode: issue commands over UART, receive responses/events, use ATS for persistent config.
+- VSP Mode (central/peripheral): transparent UART tunneling over BLE using the configured VSP service/characteristics.
 
 ## AT Commands
 
