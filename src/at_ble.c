@@ -43,21 +43,11 @@ static const struct bt_uuid_16 gatt_primary_uuid = BT_UUID_INIT_16(BT_UUID_GATT_
 static const struct bt_uuid_16 gatt_chrc_uuid = BT_UUID_INIT_16(BT_UUID_GATT_CHRC_VAL);
 static const struct bt_uuid_16 gatt_ccc_uuid = BT_UUID_INIT_16(BT_UUID_GATT_CCC_VAL);
 
-#ifndef AT_BLE_MAX_GATT_SERVICES
-#define AT_BLE_MAX_GATT_SERVICES 16
-#endif
-
-#ifndef AT_BLE_MAX_GATT_CHARACTERISTICS
-#define AT_BLE_MAX_GATT_CHARACTERISTICS 48
-#endif
-
-#ifndef AT_BLE_MAX_GATT_DESCRIPTORS
-#define AT_BLE_MAX_GATT_DESCRIPTORS 48
-#endif
-
-#ifndef AT_BLE_MAX_SUBSCRIPTIONS
-#define AT_BLE_MAX_SUBSCRIPTIONS 8
-#endif
+/* GATT cache limits - configurable via Kconfig */
+#define AT_BLE_MAX_GATT_SERVICES CONFIG_ZAPHOD_MAX_GATT_SERVICES
+#define AT_BLE_MAX_GATT_CHARACTERISTICS CONFIG_ZAPHOD_MAX_GATT_CHARACTERISTICS
+#define AT_BLE_MAX_GATT_DESCRIPTORS CONFIG_ZAPHOD_MAX_GATT_DESCRIPTORS
+#define AT_BLE_MAX_SUBSCRIPTIONS CONFIG_ZAPHOD_MAX_GATT_SUBSCRIPTIONS
 
 #define AT_BLE_MAX_NOTIFY_LEN 512
 #define AT_BLE_NOTIFY_QUEUE_LEN 4
@@ -1177,6 +1167,13 @@ int at_ble_init(void)
 {
 	int err;
 
+	/* Validate that CONFIG_BT_MAX_CONN is at least as large as CONFIG_ZAPHOD_BT_MAX_CONN */
+	if (CONFIG_BT_MAX_CONN < CONFIG_ZAPHOD_BT_MAX_CONN) {
+		printk("ERROR: CONFIG_BT_MAX_CONN (%d) must be >= CONFIG_ZAPHOD_BT_MAX_CONN (%d)\n",
+		       CONFIG_BT_MAX_CONN, CONFIG_ZAPHOD_BT_MAX_CONN);
+		return -EINVAL;
+	}
+
 	err = bt_enable(NULL);
 	if (err) {
 		return err;
@@ -1461,7 +1458,7 @@ struct conn_slot {
 	bool mtu_exchange_in_progress;
 };
 
-static struct conn_slot conn_slots[CONFIG_BT_MAX_CONN];
+static struct conn_slot conn_slots[CONFIG_ZAPHOD_BT_MAX_CONN];
 
 
 
@@ -2908,10 +2905,10 @@ static void gatt_subscribe_status_cb(struct bt_conn *conn, uint8_t err,
 
 	/* Suppress GATTSUB messages in VSP mode */
 	if (!slot->is_vsp) {
-		char msg[96];
-		snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ERROR,err=%u", slot->id,
-			 sub->svc_idx, sub->char_idx, err);
-		at_uart_send_line(msg);
+	char msg[96];
+	snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=ERROR,err=%u", slot->id,
+		 sub->svc_idx, sub->char_idx, err);
+	at_uart_send_line(msg);
 	}
 
 	sub->in_use = false;
@@ -3027,18 +3024,18 @@ static void process_gatt_write_result_work(struct k_work *work)
 
 	/* Suppress GATTWR messages in VSP mode (transparent mode) */
 	if (!slot->vsp_mode_active) {
-		if (gatt_write_result.err != 0) {
-			/* Write failed */
-			char msg[96];
+	if (gatt_write_result.err != 0) {
+		/* Write failed */
+		char msg[96];
 			snprintf(msg, sizeof(msg), "GATTWR id=%u,status=ERROR,err=%u",
-				 gatt_write_result.slot_id, gatt_write_result.err);
-			at_uart_send_line(msg);
-		} else {
-			/* Write succeeded */
-			char msg[96];
+			 gatt_write_result.slot_id, gatt_write_result.err);
+		at_uart_send_line(msg);
+	} else {
+		/* Write succeeded */
+		char msg[96];
 			snprintf(msg, sizeof(msg), "GATTWR id=%u,status=OK",
-				 gatt_write_result.slot_id);
-			at_uart_send_line(msg);
+			 gatt_write_result.slot_id);
+		at_uart_send_line(msg);
 		}
 	} else {
 		/* In VSP mode, if write failed, clear pending buffer to prevent getting stuck */
@@ -3075,10 +3072,10 @@ static void process_gatt_notify_work(struct k_work *work)
 					 msg.slot_id);
 				at_uart_send_line(line);
 			} else {
-				char line[96];
-				snprintf(line, sizeof(line), "GATTN id=%u,svc=%u,char=%u,status=UNSUB",
-					 msg.slot_id, msg.svc_idx, msg.char_idx);
-				at_uart_send_line(line);
+			char line[96];
+			snprintf(line, sizeof(line), "GATTN id=%u,svc=%u,char=%u,status=UNSUB",
+				 msg.slot_id, msg.svc_idx, msg.char_idx);
+			at_uart_send_line(line);
 			}
 			continue;
 		}
@@ -3505,7 +3502,7 @@ static void gatt_discovery_complete(struct conn_slot *slot, int err)
 	
 	/* Suppress GATT discovery output for VSP connections (only show errors) */
 	if (!slot->is_vsp) {
-		gatt_send_summary(slot);
+	gatt_send_summary(slot);
 	}
 
 	/* For VSP connections, defer service and characteristic check to work queue */
@@ -3718,7 +3715,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		slot = conn_slot_alloc(&slot_id);
 		if (slot == NULL) {
 			/* No free slots - connection cannot be tracked */
-			return;
+		return;
 		}
 
 		/* Get remote address from connection */
@@ -4606,10 +4603,10 @@ int at_ble_gattsubscribe(uint8_t slot_id, uint16_t svc_idx, uint16_t char_idx,
 
 	/* Suppress GATTSUB messages in VSP mode */
 	if (!slot->is_vsp) {
-		char msg[96];
+	char msg[96];
 		snprintf(msg, sizeof(msg), "GATTSUB id=%u,svc=%u,char=%u,status=SUB,type=%s", slot->id,
-			 sub->svc_idx, sub->char_idx, subscription_type_to_string(sub->type));
-		at_uart_send_line(msg);
+		 sub->svc_idx, sub->char_idx, subscription_type_to_string(sub->type));
+	at_uart_send_line(msg);
 	}
 
 	return 0;

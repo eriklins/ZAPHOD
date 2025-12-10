@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "ZAPHOD Configuration"
+
+source "Kconfig.zephyr"
+
+menu "ZAPHOD BLE Configuration"
+
+config ZAPHOD_BT_MAX_CONN
+	int "Maximum number of simultaneous BLE connections"
+	default 8
+	range 1 8
+	help
+	  Maximum number of simultaneous BLE connections supported by the
+	  ZAPHOD application. This must be less than or equal to CONFIG_BT_MAX_CONN.
+	  Higher values require more RAM (approximately 4.1 KB per connection).
+	  A runtime check ensures this does not exceed CONFIG_BT_MAX_CONN.
+
+config ZAPHOD_MAX_GATT_SERVICES
+	int "Maximum number of GATT services per connection"
+	default 16
+	range 1 32
+	help
+	  Maximum number of GATT services that can be discovered and cached
+	  per connection. Higher values require more RAM (approximately 24 bytes
+	  per service per connection).
+
+config ZAPHOD_MAX_GATT_CHARACTERISTICS
+	int "Maximum number of GATT characteristics per connection"
+	default 48
+	range 1 128
+	help
+	  Maximum total number of GATT characteristics that can be discovered and cached
+	  per connection, across all services. This is a per-connection limit, not per-service.
+	  For example, with 48 characteristics, you could have 10 services with 4 characteristics
+	  each, or 3 services with 16 characteristics each. Higher values require more RAM
+	  (approximately 28 bytes per characteristic per connection).
+
+config ZAPHOD_MAX_GATT_DESCRIPTORS
+	int "Maximum number of GATT descriptors per connection"
+	default 48
+	range 1 128
+	help
+	  Maximum total number of GATT descriptors that can be discovered and cached
+	  per connection, across all services and characteristics. This is a per-connection
+	  limit, not per-service or per-characteristic. Higher values require more RAM
+	  (approximately 28 bytes per descriptor per connection).
+
+config ZAPHOD_MAX_GATT_SUBSCRIPTIONS
+	int "Maximum number of GATT subscriptions per connection"
+	default 8
+	range 1 16
+	help
+	  Maximum number of GATT notification/indication subscriptions that can be
+	  active per connection. Higher values require more RAM (approximately 52 bytes
+	  per subscription per connection).
+
+endmenu
+

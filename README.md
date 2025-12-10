@@ -605,8 +605,9 @@ Modes at a glance
 Notes:
 - Not stored in NVS; lost on reset.
 - Available controllers depend on the board devicetree:
-  - **BL54L15 DVK**: gpio0/gpio1/gpio2/gpio9
-  - **BL654 DVK**: gpio0/gpio1
+- **BL54L15 DVK**: gpio0/gpio1/gpio2/gpio9
+- **BL653 DVK**: gpio0/gpio1
+- **BL654 DVK**: gpio0/gpio1
 
 
 ### Asynchronous Events
@@ -913,6 +914,19 @@ Note: Commands can be entered with or without spaces after "AT":
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
 
+#### Ezurio BL653 DVK
+
+- **Board**: Ezurio BL653 DVK (bl653_dvk)
+- **SoC**: Nordic nRF52833
+- **UART**: UART0
+  - **TX**: P0.06
+  - **RX**: P0.08
+  - **RTS**: P0.05
+  - **CTS**: P0.07
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART)
+- **Note**: Low-RAM board with reduced configuration (2 connections, smaller GATT cache)
+
 #### Ezurio BL654 DVK
 
 - **Board**: Ezurio BL654 DVK (bl654_dvk)
@@ -931,7 +945,8 @@ Note: Commands can be entered with or without spaces after "AT":
 ZAPHOD/
 ├── boards/
 │   ├── bl54l15_dvk_nrf54l15_cpuapp.overlay  # Devicetree overlay for BL54L15 DVK
-│   └── bl654_dvk_nrf52840.overlay           # Devicetree overlay for BL654 DVK
+│   ├── bl653_dvk_nrf52833.overlay            # Devicetree overlay for BL653 DVK
+│   └── bl654_dvk_nrf52840.overlay            # Devicetree overlay for BL654 DVK
 ├── src/
 │   ├── main.c          # Main application and command processing
 │   ├── at_uart.c       # UART driver with interrupt handling
@@ -981,6 +996,13 @@ For BL54L15 DVK:
 cd /path/to/zephyrproject
 source .venv/bin/activate  # If using venv
 west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
+```
+
+For BL653 DVK:
+```bash
+cd /path/to/zephyrproject
+source .venv/bin/activate  # If using venv
+west build -p always -b bl653_dvk myprojects/ZAPHOD
 ```
 
 For BL654 DVK:
