@@ -111,6 +111,7 @@ Modes at a glance
      - `response` - Use write with response (more reliable, with acknowledgment)
      - This setting only applies when the RX characteristic supports both write with response and write without response
      - If the characteristic only supports one type, that type is used regardless of this setting
+     - Note: in `command` (write-without-response) mode, writes are fire-and-forget; on transient link/buffer errors, data may be dropped. Use `response` mode when reliability is required.
      - Example: `ATS vsp_wr_mode=?` returns the current VSP write mode (`command` or `response`)
      - Example: `ATS vsp_wr_mode=command` sets write mode to command (write without response)
      - Example: `ATS vsp_wr_mode=response` sets write mode to response (write with response)

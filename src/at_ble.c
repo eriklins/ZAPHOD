@@ -177,6 +177,8 @@ static enum at_ble_output_format current_format = AT_BLE_OUTPUT_FORMAT_COMPACT;
 /* GATT Server composition (before registration) */
 static struct gatt_server_service *gatt_server_services = NULL;
 static uint16_t gatt_server_svc_count = 0;
+static struct k_work_delayable vsp_adv_restart_work;
+static uint8_t vsp_adv_restart_attempts = 0;
 
 /* Work queue item for processing scan results */
 #define AT_BLE_MAX_ADV_DATA_LEN 255
@@ -732,6 +734,7 @@ static int vsp_periph_parse_tx_props(const char *props_str, bool *out_read,
 				     bool *out_notify, bool *out_indicate);
 static ssize_t gatt_char_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 				 void *buf, uint16_t len, uint16_t offset);
+static void vsp_adv_restart_handler(struct k_work *work);
 static void gatt_server_free_ccc_structures(struct bt_gatt_attr *attrs, size_t attr_count);
 static void gatt_server_free_service(struct gatt_server_service *svc);
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err);
@@ -1210,6 +1213,7 @@ int at_ble_init(void)
 	k_work_init_delayable(&vsp_gatt_query_work, vsp_gatt_query_handler);
 	k_work_init(&vsp_svc_check_work, vsp_svc_check_handler);
 	k_work_init_delayable(&vsp_uart_forward_work, vsp_uart_forward_handler);
+	k_work_init_delayable(&vsp_adv_restart_work, vsp_adv_restart_handler);
 	k_work_init(&gatt_server_write_work, process_gatt_server_write_work);
 	k_work_init(&gatt_server_read_work, process_gatt_server_read_work);
 	k_work_init(&gatt_server_sub_work, process_gatt_server_sub_work);
@@ -3827,16 +3831,8 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	/* If we host VSP as a peripheral and autostart is enabled, restart advertising */
 	if (vsp_periph.setting_enabled) {
-		char adv_autostart_str[32];
-		int ret = at_settings_get_string("adv_autostart", adv_autostart_str,
-						 sizeof(adv_autostart_str));
-		if (ret >= 0 && !(adv_autostart_str[0] == 'n' || adv_autostart_str[0] == 'N')) {
-			int adv_ret = at_ble_adv_restart();
-			printk("VSP_PERIPH: adv restart ret=%d\n", adv_ret);
-		} else {
-			printk("VSP_PERIPH: adv restart skipped (ret=%d, val=%c)\n",
-			       ret, ret >= 0 ? adv_autostart_str[0] : '?');
-		}
+		vsp_adv_restart_attempts = 0;
+		k_work_schedule(&vsp_adv_restart_work, K_MSEC(250));
 	}
 }
 
@@ -5424,12 +5420,41 @@ int at_ble_adv_restart(void)
 	/* Stop current advertising (if any) */
 	int err = bt_le_adv_stop();
 	if (err != 0 && err != -EALREADY) {
-		/* Ignore -EALREADY (not advertising), but return other errors */
-		return err;
+		/* Ignore stop failures and attempt restart anyway */
+		printk("ADV: stop failed err=%d, continuing restart\n", err);
 	}
 
 	/* Restart with stored parameters */
 	return at_ble_adv_start(last_adv_type, last_adv_interval_ms);
+}
+
+static void vsp_adv_restart_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Only attempt if VSP peripheral hosting is enabled */
+	if (!vsp_periph.setting_enabled) {
+		return;
+	}
+
+	char adv_autostart_str[32];
+	int ret = at_settings_get_string("adv_autostart", adv_autostart_str, sizeof(adv_autostart_str));
+	if (ret < 0 || adv_autostart_str[0] == 'n' || adv_autostart_str[0] == 'N') {
+		printk("VSP_PERIPH: adv restart skipped (ret=%d, val=%c)\n",
+		       ret, ret >= 0 ? adv_autostart_str[0] : '?');
+		return;
+	}
+
+	int adv_ret = at_ble_adv_restart();
+	printk("VSP_PERIPH: adv restart attempt %u ret=%d\n", vsp_adv_restart_attempts, adv_ret);
+
+	if (adv_ret != 0 && vsp_adv_restart_attempts < 1) {
+		/* Retry once after a short delay */
+		vsp_adv_restart_attempts++;
+		k_work_schedule(&vsp_adv_restart_work, K_MSEC(300));
+	} else {
+		vsp_adv_restart_attempts = 0;
+	}
 }
 
 /* Serialize advertisement data to binary format */
