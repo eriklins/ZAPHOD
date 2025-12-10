@@ -202,6 +202,16 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.max_len = 9, /* "response" + null terminator */
 	},
 	{
+		.name = "vsp_mode",
+		.default_value = "n",
+		.max_len = 2, /* "y" or "n" + null terminator */
+	},
+	{
+		.name = "vsp_tx_props",
+		.default_value = "not",
+		.max_len = 16, /* "rd|not|ind" + null terminator */
+	},
+	{
 		.name = "adv_autostart",
 		.default_value = AT_SETTINGS_DEFAULT_ADV_AUTOSTART,
 		.max_len = AT_SETTINGS_MAX_ADV_AUTOSTART_LEN,
@@ -615,6 +625,61 @@ static int validate_adv_autostart_value(const char *value)
 	return 0;
 }
 
+/* Validate vsp_mode value - accepts y|Y|n|N */
+static int validate_vsp_mode_value(const char *value)
+{
+	return validate_bondable_value(value);
+}
+
+/* Validate vsp_tx_props value - accepts rd, not, ind (any order, no dupes) */
+static int validate_vsp_tx_props_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	bool has_rd = false;
+	bool has_not = false;
+	bool has_ind = false;
+
+	const char *pos = value;
+	while (*pos != '\0') {
+		while (*pos == '|' || *pos == ' ') {
+			pos++;
+		}
+		const char *start = pos;
+		while (*pos != '\0' && *pos != '|' && *pos != ' ') {
+			pos++;
+		}
+		size_t len = pos - start;
+		if (len == 0) {
+			continue;
+		}
+
+		if (len == 2 && strncasecmp(start, "rd", 2) == 0) {
+			if (has_rd) {
+				return -EINVAL; /* duplicate */
+			}
+			has_rd = true;
+		} else if (len == 3 && strncasecmp(start, "not", 3) == 0) {
+			if (has_not) {
+				return -EINVAL; /* duplicate */
+			}
+			has_not = true;
+		} else if (len == 3 && strncasecmp(start, "ind", 3) == 0) {
+			if (has_ind) {
+				return -EINVAL; /* duplicate */
+			}
+			has_ind = true;
+		} else {
+			return -EINVAL; /* unknown token */
+		}
+	}
+
+	/* At least one must be present */
+	return (has_rd || has_not || has_ind) ? 0 : -EINVAL;
+}
+
 /* Validate iocap value - checks each pipe-separated token */
 static int validate_iocap_value(const char *value)
 {
@@ -790,6 +855,16 @@ int at_settings_set_string(const char *name, const char *value)
 		if (strcmp(value, "command") != 0 && strcmp(value, "response") != 0) {
 			return -EINVAL;
 		}
+	} else if (strcmp(name, "vsp_mode") == 0) {
+		err = validate_vsp_mode_value(value);
+		if (err < 0) {
+			return err;
+		}
+	} else if (strcmp(name, "vsp_tx_props") == 0) {
+		err = validate_vsp_tx_props_value(value);
+		if (err < 0) {
+			return err;
+		}
 	} else if (strcmp(name, "adv_autostart") == 0) {
 		err = validate_adv_autostart_value(value);
 		if (err < 0) {
@@ -916,6 +991,24 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "command|response", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "vsp_mode") == 0) {
+		if (buffer_size < 8) { /* "y|Y|n|N" */
+			return -ERANGE;
+		}
+		strncpy(buffer, "y|Y|n|N", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "vsp_tx_props") == 0) {
+		if (buffer_size < 16) { /* "rd|not|ind" */
+			return -ERANGE;
+		}
+		strncpy(buffer, "rd|not|ind", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

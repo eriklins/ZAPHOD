@@ -298,6 +298,45 @@ static uint8_t vsp_svc_check_slot_id;
 /* VSP UART → RX characteristic forwarding work */
 static struct k_work_delayable vsp_uart_forward_work;
 
+/* VSP peripheral (self-hosted service) context */
+#define VSP_PERIPH_MAX_LEN 244
+struct vsp_peripheral_ctx {
+	bool setting_enabled;           /* vsp_mode=y */
+	bool registered;                /* service registered with Zephyr */
+	bool active;                    /* UART↔BLE bridge active (subscription present) */
+	bool tx_read_supported;
+	bool tx_notify_supported;
+	bool tx_indicate_supported;
+	bool tx_notify_enabled;
+	bool tx_indicate_enabled;
+	bool indication_in_flight;
+	struct bt_conn *conn;           /* connection owning the subscription */
+	struct bt_gatt_indicate_params ind_params;
+	uint8_t ind_buf[VSP_PERIPH_MAX_LEN];
+	struct gatt_server_service *svc;
+	struct gatt_server_char *tx_ch;
+	struct gatt_server_char *rx_ch;
+	struct at_ble_uuid svc_uuid_parsed;
+	struct at_ble_uuid tx_uuid_parsed;
+	struct at_ble_uuid rx_uuid_parsed;
+	const struct bt_gatt_attr *tx_attr; /* value attribute for TX characteristic */
+	struct bt_gatt_attr *attrs;
+	size_t attr_count;
+	struct bt_gatt_service *bt_svc;
+	struct bt_gatt_ccc_managed_user_data *ccc_data;
+	struct bt_uuid_128 *svc_uuid_storage;
+	struct bt_uuid_128 *tx_uuid_storage;
+	struct bt_uuid_128 *rx_uuid_storage;
+	struct bt_gatt_chrc *tx_chrc_storage;
+	struct bt_gatt_chrc *rx_chrc_storage;
+	uint8_t pending_buf[512];
+	size_t pending_len;
+	size_t pending_offset;
+	struct k_work_delayable uart_work;
+};
+
+static struct vsp_peripheral_ctx vsp_periph;
+
 /* GPIO connection indicator configuration */
 /* Declare all possible GPIO controllers at compile time */
 #if DT_NODE_EXISTS(DT_NODELABEL(gpio0))
@@ -685,6 +724,16 @@ static void gatt_server_cleanup_ccc_for_conn(struct bt_conn *conn);
 static void gatt_find_char_indices(struct gatt_server_char *ch, uint16_t *svc_idx, uint16_t *char_idx);
 static void gatt_find_desc_indices(struct gatt_server_desc *desc, uint16_t *svc_idx, uint16_t *char_idx, uint16_t *desc_idx);
 static void vsp_svc_check_handler(struct k_work *work);
+static void vsp_periph_uart_forward_handler(struct k_work *work);
+static void vsp_periph_clear_active_connection(void);
+static void vsp_periph_disable(void);
+static int vsp_periph_build_and_register(void);
+static int vsp_periph_parse_tx_props(const char *props_str, bool *out_read,
+				     bool *out_notify, bool *out_indicate);
+static ssize_t gatt_char_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				 void *buf, uint16_t len, uint16_t offset);
+static void gatt_server_free_ccc_structures(struct bt_gatt_attr *attrs, size_t attr_count);
+static void gatt_server_free_service(struct gatt_server_service *svc);
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err);
 static void auth_cancel(struct bt_conn *conn);
 static void pairing_confirm(struct bt_conn *conn);
@@ -856,6 +905,16 @@ void at_ble_apply_gattsrd_event_setting(void)
 		if (gattsrd_event_str[0] == 'y' || gattsrd_event_str[0] == 'Y') {
 			gattsrd_event_enabled = true;
 		}
+	}
+}
+
+/* Apply VSP peripheral settings (vsp_mode, vsp_tx_props) */
+void at_ble_apply_vsp_periph_setting(void)
+{
+	int err = vsp_periph_build_and_register();
+	if (err != 0) {
+		/* On error, disable to avoid partial state */
+		vsp_periph_disable();
 	}
 }
 
@@ -1138,6 +1197,9 @@ int at_ble_init(void)
 
 	/* Apply gpio_conn setting */
 	at_ble_apply_gpio_conn_setting();
+
+	/* Apply VSP peripheral setting (register service if enabled) */
+	at_ble_apply_vsp_periph_setting();
 
 	k_work_init_delayable(&scan_timeout_work, scan_timeout_handler);
 	k_work_init(&scan_result_work, process_scan_result_work);
@@ -1897,6 +1959,515 @@ static void vsp_uart_forward_handler(struct k_work *work)
 	}
 }
 
+/* === VSP Peripheral (self-hosted service) === */
+
+static int vsp_periph_parse_tx_props(const char *props_str, bool *out_read,
+				     bool *out_notify, bool *out_indicate)
+{
+	bool rd = false;
+	bool notify = false;
+	bool indicate = false;
+
+	if (props_str == NULL || strlen(props_str) == 0) {
+		return -EINVAL;
+	}
+
+	const char *pos = props_str;
+	while (*pos != '\0') {
+		while (*pos == '|' || *pos == ' ') {
+			pos++;
+		}
+		const char *start = pos;
+		while (*pos != '\0' && *pos != '|' && *pos != ' ') {
+			pos++;
+		}
+		size_t len = pos - start;
+		if (len == 0) {
+			continue;
+		}
+
+		if (len == 2 && strncasecmp(start, "rd", 2) == 0) {
+			rd = true;
+		} else if (len == 3 && strncasecmp(start, "not", 3) == 0) {
+			notify = true;
+		} else if (len == 3 && strncasecmp(start, "ind", 3) == 0) {
+			indicate = true;
+		} else {
+			return -EINVAL;
+		}
+	}
+
+	if (!rd && !notify && !indicate) {
+		return -EINVAL;
+	}
+
+	*out_read = rd;
+	*out_notify = notify;
+	*out_indicate = indicate;
+	return 0;
+}
+
+static int vsp_periph_uuid_from_setting(const char *setting_name,
+					struct at_ble_uuid *out_parsed,
+					struct bt_uuid_128 **out_uuid)
+{
+	char uuid_str[33];
+	int ret = at_settings_get_string(setting_name, uuid_str, sizeof(uuid_str));
+	if (ret < 0 || strlen(uuid_str) != 32) {
+		return -EINVAL;
+	}
+
+	struct at_ble_uuid parsed;
+	ret = at_ble_uuid_parse_hex(uuid_str, &parsed);
+	if (ret < 0) {
+		return ret;
+	}
+
+	struct bt_uuid_128 *uuid = malloc(sizeof(struct bt_uuid_128));
+	if (uuid == NULL) {
+		return -ENOMEM;
+	}
+	memset(uuid, 0, sizeof(*uuid));
+	uuid->uuid.type = BT_UUID_TYPE_128;
+	/* Copy bytes in the same order as parsed; do NOT reverse */
+	memcpy(uuid->val, parsed.u128, 16);
+
+	if (out_parsed != NULL) {
+		*out_parsed = parsed;
+	}
+	*out_uuid = uuid;
+	return 0;
+}
+
+static void vsp_periph_clear_active_connection(void)
+{
+	vsp_periph.tx_notify_enabled = false;
+	vsp_periph.tx_indicate_enabled = false;
+	vsp_periph.indication_in_flight = false;
+	vsp_periph.active = false;
+	if (vsp_periph.conn != NULL) {
+		bt_conn_unref(vsp_periph.conn);
+		vsp_periph.conn = NULL;
+	}
+	vsp_periph.pending_len = 0;
+	vsp_periph.pending_offset = 0;
+}
+
+static void vsp_periph_disable(void)
+{
+	vsp_periph_clear_active_connection();
+
+	if (vsp_periph.registered && vsp_periph.bt_svc != NULL) {
+		bt_gatt_service_unregister(vsp_periph.bt_svc);
+		if (vsp_periph.bt_svc->attrs != NULL) {
+			gatt_server_free_ccc_structures(vsp_periph.bt_svc->attrs,
+							vsp_periph.bt_svc->attr_count);
+			free(vsp_periph.bt_svc->attrs);
+		}
+		free(vsp_periph.bt_svc);
+	}
+
+	if (vsp_periph.ccc_data != NULL) {
+		free(vsp_periph.ccc_data);
+	}
+	if (vsp_periph.tx_chrc_storage != NULL) {
+		free(vsp_periph.tx_chrc_storage);
+	}
+	if (vsp_periph.rx_chrc_storage != NULL) {
+		free(vsp_periph.rx_chrc_storage);
+	}
+	if (vsp_periph.svc_uuid_storage != NULL) {
+		free(vsp_periph.svc_uuid_storage);
+	}
+	if (vsp_periph.tx_uuid_storage != NULL) {
+		free(vsp_periph.tx_uuid_storage);
+	}
+	if (vsp_periph.rx_uuid_storage != NULL) {
+		free(vsp_periph.rx_uuid_storage);
+	}
+	if (vsp_periph.svc != NULL) {
+		gatt_server_free_service(vsp_periph.svc);
+	}
+
+	memset(&vsp_periph, 0, sizeof(vsp_periph));
+}
+
+static void vsp_periph_ind_cb(struct bt_conn *conn, struct bt_gatt_indicate_params *params, uint8_t err)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(params);
+	ARG_UNUSED(err);
+	vsp_periph.indication_in_flight = false;
+	/* If more data pending, schedule */
+	if (vsp_periph.pending_len > 0) {
+		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
+	}
+}
+
+static ssize_t vsp_periph_rx_write_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				      const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
+{
+	ARG_UNUSED(attr);
+	ARG_UNUSED(offset);
+	ARG_UNUSED(flags);
+
+	if (conn == NULL || buf == NULL || len == 0) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_PDU);
+	}
+
+	/* Only accept data from the active connection */
+	if (vsp_periph.conn != NULL && conn != vsp_periph.conn) {
+		return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+	}
+
+	/* Forward to UART */
+	at_uart_send_bytes((const uint8_t *)buf, len);
+	return len;
+}
+
+static void vsp_periph_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(value);
+
+	if (attr == NULL || attr->user_data == NULL) {
+		return;
+	}
+
+	struct bt_gatt_ccc_managed_user_data *ccc_data =
+		(struct bt_gatt_ccc_managed_user_data *)attr->user_data;
+
+	/* Find first enabled entry to bind connection */
+	struct bt_conn *conn_ref = NULL;
+	bool notify = false;
+	bool indicate = false;
+
+	for (size_t i = 0; i < ARRAY_SIZE(ccc_data->cfg); i++) {
+		uint16_t cval = ccc_data->cfg[i].value;
+		if (cval == 0) {
+			continue;
+		}
+		bt_addr_le_t *peer = &ccc_data->cfg[i].peer;
+		uint8_t id = ccc_data->cfg[i].id;
+		if (bt_addr_le_cmp(peer, BT_ADDR_LE_ANY) == 0) {
+			continue;
+		}
+		conn_ref = bt_conn_lookup_addr_le(id, peer);
+		if (conn_ref != NULL) {
+			notify = (cval & BT_GATT_CCC_NOTIFY) != 0;
+			indicate = (cval & BT_GATT_CCC_INDICATE) != 0;
+			break;
+		}
+	}
+
+	if (conn_ref == NULL || (!notify && !indicate)) {
+		/* Disable */
+		vsp_periph_clear_active_connection();
+		return;
+	}
+
+	vsp_periph_clear_active_connection();
+	vsp_periph.conn = conn_ref; /* keep ref */
+	vsp_periph.tx_notify_enabled = notify && vsp_periph.tx_notify_supported;
+	vsp_periph.tx_indicate_enabled = indicate && vsp_periph.tx_indicate_supported;
+	vsp_periph.active = vsp_periph.tx_notify_enabled || vsp_periph.tx_indicate_enabled;
+
+	if (vsp_periph.active) {
+		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
+	}
+}
+
+static void vsp_periph_uart_forward_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	if (!vsp_periph.active || vsp_periph.conn == NULL || vsp_periph.tx_attr == NULL) {
+		return;
+	}
+
+	/* Read UART data */
+	if (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
+		size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
+		size_t new_data = at_uart_get_raw_bytes(
+			&vsp_periph.pending_buf[vsp_periph.pending_len], available);
+		vsp_periph.pending_len += new_data;
+	}
+
+	if (vsp_periph.pending_len == 0) {
+		return;
+	}
+
+	uint16_t mtu = bt_gatt_get_mtu(vsp_periph.conn);
+	if (mtu == 0) {
+		mtu = 23;
+	}
+	if (mtu > 3) {
+		mtu -= 3;
+	}
+
+	/* Indications: one in flight */
+	if (vsp_periph.tx_indicate_enabled && !vsp_periph.indication_in_flight) {
+		size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
+		uint16_t chunk_len = (remaining > mtu) ? mtu : (uint16_t)remaining;
+		memcpy(vsp_periph.ind_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], chunk_len);
+
+		memset(&vsp_periph.ind_params, 0, sizeof(vsp_periph.ind_params));
+		vsp_periph.ind_params.attr = vsp_periph.tx_attr;
+		vsp_periph.ind_params.data = vsp_periph.ind_buf;
+		vsp_periph.ind_params.len = chunk_len;
+		vsp_periph.ind_params.func = vsp_periph_ind_cb;
+
+		int err = bt_gatt_indicate(vsp_periph.conn, &vsp_periph.ind_params);
+		if (err == 0) {
+			vsp_periph.indication_in_flight = true;
+			vsp_periph.pending_offset += chunk_len;
+		}
+		/* On error, drop the data to avoid blocking */
+	}
+
+	/* Notifications */
+	if (vsp_periph.tx_notify_enabled && !vsp_periph.tx_indicate_enabled) {
+		while (vsp_periph.pending_offset < vsp_periph.pending_len) {
+			size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
+			uint16_t chunk_len = (remaining > mtu) ? mtu : (uint16_t)remaining;
+			int err = bt_gatt_notify(vsp_periph.conn, vsp_periph.tx_attr,
+						 &vsp_periph.pending_buf[vsp_periph.pending_offset],
+						 chunk_len);
+			if (err != 0) {
+				break;
+			}
+			vsp_periph.pending_offset += chunk_len;
+		}
+	}
+
+	/* Reset or reschedule */
+	if (vsp_periph.pending_offset >= vsp_periph.pending_len) {
+		vsp_periph.pending_len = 0;
+		vsp_periph.pending_offset = 0;
+	} else {
+		k_work_schedule(&vsp_periph.uart_work, K_MSEC(5));
+	}
+}
+
+static int vsp_periph_build_and_register(void)
+{
+	/* Disable any existing instance */
+	vsp_periph_disable();
+
+	/* Read setting */
+	char vsp_mode_str[4];
+	int ret = at_settings_get_string("vsp_mode", vsp_mode_str, sizeof(vsp_mode_str));
+	if (ret < 0 || (vsp_mode_str[0] != 'y' && vsp_mode_str[0] != 'Y')) {
+		/* Disabled */
+		return 0;
+	}
+	vsp_periph.setting_enabled = true;
+
+	/* Parse tx props */
+	char tx_props_str[16];
+	ret = at_settings_get_string("vsp_tx_props", tx_props_str, sizeof(tx_props_str));
+	if (ret < 0) {
+		strcpy(tx_props_str, "not");
+	}
+	ret = vsp_periph_parse_tx_props(tx_props_str, &vsp_periph.tx_read_supported,
+					&vsp_periph.tx_notify_supported,
+					&vsp_periph.tx_indicate_supported);
+	if (ret < 0) {
+		return ret;
+	}
+
+	/* Parse UUIDs */
+	ret = vsp_periph_uuid_from_setting("vsp_svc_uuid", &vsp_periph.svc_uuid_parsed,
+					   &vsp_periph.svc_uuid_storage);
+	if (ret < 0) {
+		return ret;
+	}
+	ret = vsp_periph_uuid_from_setting("vsp_tx_uuid", &vsp_periph.tx_uuid_parsed,
+					   &vsp_periph.tx_uuid_storage);
+	if (ret < 0) {
+		return ret;
+	}
+	ret = vsp_periph_uuid_from_setting("vsp_rx_uuid", &vsp_periph.rx_uuid_parsed,
+					   &vsp_periph.rx_uuid_storage);
+	if (ret < 0) {
+		return ret;
+	}
+
+	/* Determine RX properties from vsp_wr_mode */
+	char wr_mode[10];
+	bool rx_write = true;
+	bool rx_wwr = false;
+	ret = at_settings_get_string("vsp_wr_mode", wr_mode, sizeof(wr_mode));
+	if (ret == 0 && strcmp(wr_mode, "command") == 0) {
+		rx_write = false;
+		rx_wwr = true;
+	} else {
+		rx_write = true;
+		rx_wwr = false;
+	}
+
+	/* Allocate service and characteristics */
+	vsp_periph.svc = malloc(sizeof(struct gatt_server_service));
+	if (vsp_periph.svc == NULL) {
+		return -ENOMEM;
+	}
+	memset(vsp_periph.svc, 0, sizeof(*vsp_periph.svc));
+	vsp_periph.svc->uuid.type = AT_BLE_UUID_TYPE_128;
+	memcpy(vsp_periph.svc->uuid.u128, vsp_periph.svc_uuid_parsed.u128, 16);
+
+	vsp_periph.tx_ch = malloc(sizeof(struct gatt_server_char));
+	vsp_periph.rx_ch = malloc(sizeof(struct gatt_server_char));
+	if (vsp_periph.tx_ch == NULL || vsp_periph.rx_ch == NULL) {
+		return -ENOMEM;
+	}
+	memset(vsp_periph.tx_ch, 0, sizeof(*vsp_periph.tx_ch));
+	memset(vsp_periph.rx_ch, 0, sizeof(*vsp_periph.rx_ch));
+
+	vsp_periph.tx_ch->char_index = 0;
+	vsp_periph.tx_ch->properties = 0;
+	if (vsp_periph.tx_read_supported) {
+		vsp_periph.tx_ch->properties |= BT_GATT_CHRC_READ;
+	}
+	if (vsp_periph.tx_notify_supported) {
+		vsp_periph.tx_ch->properties |= BT_GATT_CHRC_NOTIFY;
+	}
+	if (vsp_periph.tx_indicate_supported) {
+		vsp_periph.tx_ch->properties |= BT_GATT_CHRC_INDICATE;
+	}
+	vsp_periph.tx_ch->value_len = VSP_PERIPH_MAX_LEN;
+	vsp_periph.tx_ch->uuid.type = AT_BLE_UUID_TYPE_128;
+	memcpy(vsp_periph.tx_ch->uuid.u128, vsp_periph.tx_uuid_parsed.u128, 16);
+
+	vsp_periph.rx_ch->char_index = 1;
+	vsp_periph.rx_ch->properties = 0;
+	if (rx_write) {
+		vsp_periph.rx_ch->properties |= BT_GATT_CHRC_WRITE;
+	}
+	if (rx_wwr) {
+		vsp_periph.rx_ch->properties |= BT_GATT_CHRC_WRITE_WITHOUT_RESP;
+	}
+	vsp_periph.rx_ch->value_len = VSP_PERIPH_MAX_LEN;
+	vsp_periph.rx_ch->uuid.type = AT_BLE_UUID_TYPE_128;
+	memcpy(vsp_periph.rx_ch->uuid.u128, vsp_periph.rx_uuid_parsed.u128, 16);
+
+	/* Link chars */
+	vsp_periph.tx_ch->next = vsp_periph.rx_ch;
+	vsp_periph.rx_ch->next = NULL;
+	vsp_periph.svc->characteristics = vsp_periph.tx_ch;
+	vsp_periph.svc->char_count = 2;
+
+	/* Build attribute array manually */
+	size_t attr_count = 6; /* svc + tx decl + tx val + ccc + rx decl + rx val */
+	struct bt_gatt_attr *attrs = malloc(sizeof(struct bt_gatt_attr) * attr_count);
+	if (attrs == NULL) {
+		return -ENOMEM;
+	}
+	memset(attrs, 0, sizeof(struct bt_gatt_attr) * attr_count);
+
+	/* Service UUID pointer */
+	const struct bt_uuid *svc_uuid = &vsp_periph.svc_uuid_storage->uuid;
+
+	/* TX/RX UUID pointers */
+	const struct bt_uuid *tx_uuid = &vsp_periph.tx_uuid_storage->uuid;
+	const struct bt_uuid *rx_uuid = &vsp_periph.rx_uuid_storage->uuid;
+
+	/* Allocate chrc structs */
+	vsp_periph.tx_chrc_storage = malloc(sizeof(struct bt_gatt_chrc));
+	vsp_periph.rx_chrc_storage = malloc(sizeof(struct bt_gatt_chrc));
+	if (vsp_periph.tx_chrc_storage == NULL || vsp_periph.rx_chrc_storage == NULL) {
+		return -ENOMEM;
+	}
+	memset(vsp_periph.tx_chrc_storage, 0, sizeof(struct bt_gatt_chrc));
+	memset(vsp_periph.rx_chrc_storage, 0, sizeof(struct bt_gatt_chrc));
+
+	vsp_periph.tx_chrc_storage->uuid = tx_uuid;
+	vsp_periph.tx_chrc_storage->properties = vsp_periph.tx_ch->properties;
+
+	vsp_periph.rx_chrc_storage->uuid = rx_uuid;
+	vsp_periph.rx_chrc_storage->properties = vsp_periph.rx_ch->properties;
+
+	/* CCC data */
+	vsp_periph.ccc_data = malloc(sizeof(struct bt_gatt_ccc_managed_user_data));
+	if (vsp_periph.ccc_data == NULL) {
+		return -ENOMEM;
+	}
+	memset(vsp_periph.ccc_data, 0, sizeof(struct bt_gatt_ccc_managed_user_data));
+	vsp_periph.ccc_data->value = 0;
+	vsp_periph.ccc_data->cfg_changed = vsp_periph_ccc_changed;
+
+	size_t idx = 0;
+	/* Service decl */
+	attrs[idx].uuid = (const struct bt_uuid *)&gatt_primary_uuid;
+	attrs[idx].perm = BT_GATT_PERM_READ;
+	attrs[idx].read = bt_gatt_attr_read_service;
+	attrs[idx].write = NULL;
+	attrs[idx].user_data = (void *)svc_uuid;
+	idx++;
+
+	/* TX declaration */
+	attrs[idx].uuid = (const struct bt_uuid *)&gatt_chrc_uuid;
+	attrs[idx].perm = BT_GATT_PERM_READ;
+	attrs[idx].read = bt_gatt_attr_read_chrc;
+	attrs[idx].write = NULL;
+	attrs[idx].user_data = vsp_periph.tx_chrc_storage;
+	idx++;
+
+	/* TX value */
+	attrs[idx].uuid = tx_uuid;
+	attrs[idx].perm = vsp_periph.tx_read_supported ? BT_GATT_PERM_READ : 0;
+	attrs[idx].read = vsp_periph.tx_read_supported ? gatt_char_read_cb : NULL;
+	attrs[idx].write = NULL;
+	attrs[idx].user_data = vsp_periph.tx_ch;
+	vsp_periph.tx_attr = &attrs[idx];
+	idx++;
+
+	/* TX CCCD */
+	attrs[idx].uuid = (const struct bt_uuid *)&gatt_ccc_uuid;
+	attrs[idx].perm = BT_GATT_PERM_READ | BT_GATT_PERM_WRITE;
+	attrs[idx].read = bt_gatt_attr_read_ccc;
+	attrs[idx].write = bt_gatt_attr_write_ccc;
+	attrs[idx].user_data = vsp_periph.ccc_data;
+	idx++;
+
+	/* RX declaration */
+	attrs[idx].uuid = (const struct bt_uuid *)&gatt_chrc_uuid;
+	attrs[idx].perm = BT_GATT_PERM_READ;
+	attrs[idx].read = bt_gatt_attr_read_chrc;
+	attrs[idx].write = NULL;
+	attrs[idx].user_data = vsp_periph.rx_chrc_storage;
+	idx++;
+
+	/* RX value */
+	attrs[idx].uuid = rx_uuid;
+	attrs[idx].perm = BT_GATT_PERM_WRITE;
+	attrs[idx].read = NULL;
+	attrs[idx].write = vsp_periph_rx_write_cb;
+	attrs[idx].user_data = vsp_periph.rx_ch;
+	idx++;
+
+	/* Prepare service */
+	struct bt_gatt_service *bt_svc = malloc(sizeof(struct bt_gatt_service));
+	if (bt_svc == NULL) {
+		return -ENOMEM;
+	}
+	memset(bt_svc, 0, sizeof(*bt_svc));
+	bt_svc->attrs = attrs;
+	bt_svc->attr_count = attr_count;
+
+	ret = bt_gatt_service_register(bt_svc);
+	if (ret != 0) {
+		return ret;
+	}
+
+	/* Store */
+	vsp_periph.bt_svc = bt_svc;
+	vsp_periph.attrs = attrs;
+	vsp_periph.attr_count = attr_count;
+	vsp_periph.registered = true;
+	k_work_init_delayable(&vsp_periph.uart_work, vsp_periph_uart_forward_handler);
+
+	return 0;
+}
+
 static void at_ble_uuid_to_string(const struct at_ble_uuid *uuid, char *buf, size_t buf_len)
 {
 	if (uuid->type == AT_BLE_UUID_TYPE_16) {
@@ -2170,15 +2741,18 @@ static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn)
 /* Check if any connection is in VSP mode */
 bool at_ble_is_vsp_mode_active(void)
 {
-	return (conn_slot_find_vsp_active() != NULL);
+	return (conn_slot_find_vsp_active() != NULL) || vsp_periph.active;
 }
 
 void at_ble_vsp_trigger_uart_forward(void)
 {
 	/* Trigger VSP UART forward handler when new data arrives */
 	/* This is called from UART ISR when VSP mode is active */
-	if (at_ble_is_vsp_mode_active()) {
+	if (conn_slot_find_vsp_active() != NULL) {
 		k_work_schedule(&vsp_uart_forward_work, K_NO_WAIT);
+	}
+	if (vsp_periph.active) {
+		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
 	}
 }
 
@@ -3226,6 +3800,11 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	/* Clean up CCCD cfg entries for this connection before resetting the slot */
 	gatt_server_cleanup_ccc_for_conn(conn);
 
+	/* Clear peripheral VSP binding if this connection owned it */
+	if (vsp_periph.conn == conn) {
+		vsp_periph_clear_active_connection();
+	}
+
 	/* Update connection count for GPIO indicator */
 	if (slot->in_use) {
 		if (active_connection_count > 0) {
@@ -3526,11 +4105,15 @@ int at_ble_disconnect_vsp(void)
 {
 	struct conn_slot *slot = conn_slot_find_vsp_active();
 
-	if (slot == NULL) {
-		return -ENOTCONN;
+	if (slot != NULL) {
+		return bt_conn_disconnect(slot->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
 
-	return bt_conn_disconnect(slot->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	if (vsp_periph.active && vsp_periph.conn != NULL) {
+		return bt_conn_disconnect(vsp_periph.conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	}
+
+	return -ENOTCONN;
 }
 
 int at_ble_pairing_start(uint8_t slot_id, bt_security_t level)

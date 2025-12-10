@@ -46,7 +46,7 @@ This project implements an interrupt-driven AT command interface over UART, prov
   - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
 - `AT S ?` or `ATS ?` - List all available configuration parameter names
   - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
-  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, adv_autostart, gattsrd_event, gpio_conn`
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, vsp_mode, vsp_tx_props, adv_autostart, gattsrd_event, gpio_conn`
 - `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success
@@ -97,6 +97,16 @@ This project implements an interrupt-driven AT command interface over UART, prov
      - Example: `ATS vsp_wr_mode=?` returns the current VSP write mode (`command` or `response`)
      - Example: `ATS vsp_wr_mode=command` sets write mode to command (write without response)
      - Example: `ATS vsp_wr_mode=response` sets write mode to response (write with response)
+  - `vsp_mode` - Enable peripheral-hosted VSP transparent UART service (string setting, default: `n`, values: `y|Y|n|N`)
+     - `y` or `Y` - Register and host the VSP service/characteristics on this device as a peripheral; UART is bridged to VSP TX/RX when a peer subscribes and writes
+     - `n` or `N` - Disable hosting the VSP service (default)
+     - Example: `ATS vsp_mode=y` enables VSP peripheral mode
+  - `vsp_tx_props` - TX characteristic properties for peripheral VSP (string setting, default: `not`, values: `rd|not|ind` in any combination)
+     - `rd` - Enable read on TX characteristic
+     - `not` - Enable notifications on TX characteristic
+     - `ind` - Enable indications on TX characteristic
+     - Combinations allowed, e.g., `rd|not|ind`, `rd|ind`, `not`, etc.
+     - Example: `ATS vsp_tx_props=rd|not|ind`
   - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
      - `n` or `N` - Disable autostart (default)
      - `<adv_type>|<adv_int>` - Enable autostart with specified advertising type and interval

@@ -77,6 +77,8 @@ void at_ble_reregister_auth_callbacks(void);
 void at_ble_apply_bondable_setting(void);
 /* Apply gattsrd_event setting from ATS configuration */
 void at_ble_apply_gattsrd_event_setting(void);
+/* Apply VSP peripheral settings */
+void at_ble_apply_vsp_periph_setting(void);
 /* Apply gpio_conn setting from ATS configuration */
 void at_ble_apply_gpio_conn_setting(void);
 uint8_t at_get_supported_phys(void);

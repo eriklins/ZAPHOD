@@ -317,7 +317,7 @@ static void at_process_command(const char *cmd)
 
 		/* Check for "?" command (list all keys) */
 		if (*param_str == '?') {
-			char keys_list[256];
+			char keys_list[512];
 			int ret = at_settings_list_keys(keys_list, sizeof(keys_list));
 			if (ret < 0) {
 				at_uart_send_line("ERROR");
@@ -375,6 +375,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "vsp_tx_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_rx_uuid") == 0 ||
 					  strcmp(name_buf, "vsp_wr_mode") == 0 ||
+					  strcmp(name_buf, "vsp_mode") == 0 ||
+					  strcmp(name_buf, "vsp_tx_props") == 0 ||
 					  strcmp(name_buf, "adv_autostart") == 0 ||
 					  strcmp(name_buf, "gattsrd_event") == 0 ||
 					  strcmp(name_buf, "gpio_conn") == 0);
@@ -472,6 +474,10 @@ static void at_process_command(const char *cmd)
 				/* If gattsrd_event was changed, apply the new setting */
 				if (strcmp(name_buf, "gattsrd_event") == 0) {
 					at_ble_apply_gattsrd_event_setting();
+				}
+				/* If VSP peripheral settings changed, apply */
+				if (strcmp(name_buf, "vsp_mode") == 0 || strcmp(name_buf, "vsp_tx_props") == 0) {
+					at_ble_apply_vsp_periph_setting();
 				}
 				/* If gpio_conn was changed, apply the new setting */
 				if (strcmp(name_buf, "gpio_conn") == 0) {
