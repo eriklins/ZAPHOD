@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
@@ -20,6 +21,9 @@
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/l2cap.h>
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/gpio.h>
 #include <soc.h>
 
 #include "at_uart.h"
@@ -29,6 +33,81 @@
 #define APP_NAME "ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices"
 
 #define AT_CMD_BUFFER_LEN 1280
+#define AT_GPIO_MAX_CFG 16
+
+enum at_gpio_mode {
+	AT_GPIO_MODE_NONE = 0,
+	AT_GPIO_MODE_DIN,
+	AT_GPIO_MODE_DOUT,
+	AT_GPIO_MODE_PWM,
+	AT_GPIO_MODE_AIN,
+};
+
+struct at_gpio_cfg_entry {
+	bool in_use;
+	uint8_t controller;
+	uint8_t pin;
+	enum at_gpio_mode mode;
+	const struct device *gpio_dev;
+	uint32_t pwm_freq_hz;
+	uint8_t pwm_duty_percent;
+	int last_level;
+};
+
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio0))
+static const struct device *at_gpio_controllers[10] = {
+	[0] = DEVICE_DT_GET(DT_NODELABEL(gpio0)),
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio1))
+	[1] = DEVICE_DT_GET(DT_NODELABEL(gpio1)),
+#else
+	[1] = NULL,
+#endif
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio2))
+	[2] = DEVICE_DT_GET(DT_NODELABEL(gpio2)),
+#else
+	[2] = NULL,
+#endif
+	[3] = NULL,
+	[4] = NULL,
+	[5] = NULL,
+	[6] = NULL,
+	[7] = NULL,
+	[8] = NULL,
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio9))
+	[9] = DEVICE_DT_GET(DT_NODELABEL(gpio9)),
+#else
+	[9] = NULL,
+#endif
+};
+#elif DT_NODE_EXISTS(DT_NODELABEL(gpio1))
+static const struct device *at_gpio_controllers[10] = {
+	[0] = NULL,
+	[1] = DEVICE_DT_GET(DT_NODELABEL(gpio1)),
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio2))
+	[2] = DEVICE_DT_GET(DT_NODELABEL(gpio2)),
+#else
+	[2] = NULL,
+#endif
+	[3] = NULL,
+	[4] = NULL,
+	[5] = NULL,
+	[6] = NULL,
+	[7] = NULL,
+	[8] = NULL,
+#if DT_NODE_EXISTS(DT_NODELABEL(gpio9))
+	[9] = DEVICE_DT_GET(DT_NODELABEL(gpio9)),
+#else
+	[9] = NULL,
+#endif
+};
+#else
+static const struct device *at_gpio_controllers[10] = {
+	[0] = NULL, [1] = NULL, [2] = NULL, [3] = NULL, [4] = NULL,
+	[5] = NULL, [6] = NULL, [7] = NULL, [8] = NULL, [9] = NULL,
+};
+#endif
+
+static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
 
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
@@ -50,6 +129,88 @@ static int strncasecmp_local(const char *s1, const char *s2, size_t n)
 		}
 	}
 	return 0;
+}
+
+static int parse_ctrl_pin(const char *str, uint8_t *out_ctrl, uint8_t *out_pin)
+{
+	if (str == NULL || out_ctrl == NULL || out_pin == NULL) {
+		return -EINVAL;
+	}
+
+	const char *dot = strchr(str, '.');
+	if (dot == NULL) {
+		return -EINVAL;
+	}
+
+	char ctrl_buf[8];
+	char pin_buf[8];
+
+	size_t ctrl_len = dot - str;
+	if (ctrl_len == 0 || ctrl_len >= sizeof(ctrl_buf)) {
+		return -EINVAL;
+	}
+	memcpy(ctrl_buf, str, ctrl_len);
+	ctrl_buf[ctrl_len] = '\0';
+
+	const char *pin_str = dot + 1;
+	const char *end = pin_str;
+	while (*end != '\0' && *end != '=' && !isspace((unsigned char)*end) && *end != ',') {
+		end++;
+	}
+	size_t pin_len = end - pin_str;
+	if (pin_len == 0 || pin_len >= sizeof(pin_buf)) {
+		return -EINVAL;
+	}
+	memcpy(pin_buf, pin_str, pin_len);
+	pin_buf[pin_len] = '\0';
+
+	char *eptr;
+	unsigned long ctrl = strtoul(ctrl_buf, &eptr, 10);
+	if (*eptr != '\0' || ctrl > 9) {
+		return -EINVAL;
+	}
+	unsigned long pin = strtoul(pin_buf, &eptr, 10);
+	if (*eptr != '\0' || pin > 255) {
+		return -EINVAL;
+	}
+
+	*out_ctrl = (uint8_t)ctrl;
+	*out_pin = (uint8_t)pin;
+	return 0;
+}
+
+static struct at_gpio_cfg_entry *gpio_cfg_find(uint8_t ctrl, uint8_t pin)
+{
+	for (size_t i = 0; i < AT_GPIO_MAX_CFG; i++) {
+		if (at_gpio_cfg[i].in_use &&
+		    at_gpio_cfg[i].controller == ctrl &&
+		    at_gpio_cfg[i].pin == pin) {
+			return &at_gpio_cfg[i];
+		}
+	}
+	return NULL;
+}
+
+static struct at_gpio_cfg_entry *gpio_cfg_alloc(uint8_t ctrl, uint8_t pin)
+{
+	struct at_gpio_cfg_entry *e = gpio_cfg_find(ctrl, pin);
+	if (e != NULL) {
+		return e;
+	}
+	for (size_t i = 0; i < AT_GPIO_MAX_CFG; i++) {
+		if (!at_gpio_cfg[i].in_use) {
+			at_gpio_cfg[i].in_use = true;
+			at_gpio_cfg[i].controller = ctrl;
+			at_gpio_cfg[i].pin = pin;
+			at_gpio_cfg[i].mode = AT_GPIO_MODE_NONE;
+			at_gpio_cfg[i].gpio_dev = NULL;
+			at_gpio_cfg[i].pwm_freq_hz = 0;
+			at_gpio_cfg[i].pwm_duty_percent = 0;
+			at_gpio_cfg[i].last_level = 0;
+			return &at_gpio_cfg[i];
+		}
+	}
+	return NULL;
 }
 
 /* Normalize AT command by handling spaces and case */
@@ -521,6 +682,312 @@ static void at_process_command(const char *cmd)
 		} else {
 			at_uart_send_line("OK");
 		}
+		return;
+	}
+
+	/* Check for AT+GPIOCFG */
+	if (strncmp(normalized, "AT+GPIOCFG", 10) == 0) {
+		const char *param_str = original_cmd;
+		/* Skip "AT" */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+GPIOCFG" */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "GPIOCFG", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (*param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Expect ctrl.pin=mode[,freq=] */
+		const char *eq = strchr(param_str, '=');
+		if (eq == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		char ctrlpin_buf[16];
+		size_t ctrlpin_len = eq - param_str;
+		if (ctrlpin_len == 0 || ctrlpin_len >= sizeof(ctrlpin_buf)) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		memcpy(ctrlpin_buf, param_str, ctrlpin_len);
+		ctrlpin_buf[ctrlpin_len] = '\0';
+		uint8_t ctrl = 0, pin = 0;
+		if (parse_ctrl_pin(ctrlpin_buf, &ctrl, &pin) != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		const struct device *gpio_dev = (ctrl < ARRAY_SIZE(at_gpio_controllers)) ?
+						 at_gpio_controllers[ctrl] : NULL;
+		if (gpio_dev == NULL || !device_is_ready(gpio_dev)) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		/* Parse mode and optional freq */
+		const char *mode_start = eq + 1;
+		const char *comma = strchr(mode_start, ',');
+		size_t mode_len = (comma != NULL) ? (size_t)(comma - mode_start) : strlen(mode_start);
+		char mode_buf[8];
+		if (mode_len == 0 || mode_len >= sizeof(mode_buf)) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		memcpy(mode_buf, mode_start, mode_len);
+		mode_buf[mode_len] = '\0';
+		enum at_gpio_mode mode = AT_GPIO_MODE_NONE;
+		if (strcasecmp(mode_buf, "din") == 0) {
+			mode = AT_GPIO_MODE_DIN;
+		} else if (strcasecmp(mode_buf, "dout") == 0) {
+			mode = AT_GPIO_MODE_DOUT;
+		} else if (strcasecmp(mode_buf, "pwm") == 0) {
+			mode = AT_GPIO_MODE_PWM;
+		} else if (strcasecmp(mode_buf, "ain") == 0) {
+			mode = AT_GPIO_MODE_AIN;
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		uint32_t freq_hz = 0;
+		int pull_cfg = 0;
+		/* Parse optional key=value tokens after the mode, separated by commas */
+		const char *param_iter = (comma != NULL) ? (comma + 1) : NULL;
+		while (param_iter != NULL && *param_iter != '\0') {
+			/* Skip commas and spaces */
+			while (*param_iter == ',' || *param_iter == ' ' || *param_iter == '\t') {
+				param_iter++;
+			}
+			if (*param_iter == '\0') {
+				break;
+			}
+			const char *tok_end = param_iter;
+			while (*tok_end != '\0' && *tok_end != ',' && *tok_end != ' ' && *tok_end != '\t') {
+				tok_end++;
+			}
+			size_t tok_len = tok_end - param_iter;
+			if (tok_len >= 6 && strncasecmp_local(param_iter, "freq=", 5) == 0) {
+				/* Only valid/needed for PWM (ignored otherwise but validated) */
+				char buf[16];
+				size_t vlen = tok_len - 5;
+				if (vlen == 0 || vlen >= sizeof(buf)) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				memcpy(buf, param_iter + 5, vlen);
+				buf[vlen] = '\0';
+				char *endptr;
+				unsigned long f = strtoul(buf, &endptr, 10);
+				if (endptr == buf || *endptr != '\0' || f == 0 || f > UINT32_MAX) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				freq_hz = (uint32_t)f;
+			} else if (tok_len >= 6 && strncasecmp_local(param_iter, "pull=", 5) == 0) {
+				if (mode != AT_GPIO_MODE_DIN) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				const char *pval = param_iter + 5;
+				size_t plen = tok_len - 5;
+				if (plen == 2 && strncasecmp_local(pval, "up", 2) == 0) {
+					pull_cfg = GPIO_PULL_UP;
+				} else if (plen == 4 && strncasecmp_local(pval, "down", 4) == 0) {
+					pull_cfg = GPIO_PULL_DOWN;
+				} else if (plen == 4 && strncasecmp_local(pval, "none", 4) == 0) {
+					pull_cfg = 0;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			param_iter = (*tok_end == '\0') ? NULL : tok_end;
+		}
+		struct at_gpio_cfg_entry *cfg = gpio_cfg_alloc(ctrl, pin);
+		if (cfg == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		/* Configure */
+		int err = 0;
+		if (mode == AT_GPIO_MODE_DIN) {
+			err = gpio_pin_configure(gpio_dev, pin, GPIO_INPUT | pull_cfg);
+			cfg->mode = mode;
+			cfg->gpio_dev = gpio_dev;
+		} else if (mode == AT_GPIO_MODE_DOUT) {
+			err = gpio_pin_configure(gpio_dev, pin, GPIO_OUTPUT_LOW);
+			cfg->mode = mode;
+			cfg->gpio_dev = gpio_dev;
+			cfg->last_level = 0;
+		} else if (mode == AT_GPIO_MODE_PWM || mode == AT_GPIO_MODE_AIN) {
+			/* Not implemented on this platform */
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+GPIOGET */
+	if (strncmp(normalized, "AT+GPIOGET", 10) == 0) {
+		const char *param_str = original_cmd;
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "GPIOGET", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (*param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		char ctrlpin_buf[16];
+		size_t len = 0;
+		while (param_str[len] != '\0' && !isspace((unsigned char)param_str[len])) {
+			len++;
+		}
+		if (len == 0 || len >= sizeof(ctrlpin_buf)) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		memcpy(ctrlpin_buf, param_str, len);
+		ctrlpin_buf[len] = '\0';
+		uint8_t ctrl = 0, pin = 0;
+		if (parse_ctrl_pin(ctrlpin_buf, &ctrl, &pin) != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		struct at_gpio_cfg_entry *cfg = gpio_cfg_find(ctrl, pin);
+		if (cfg == NULL || cfg->mode == AT_GPIO_MODE_NONE) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (cfg->mode == AT_GPIO_MODE_DIN || cfg->mode == AT_GPIO_MODE_DOUT) {
+			int val = gpio_pin_get(cfg->gpio_dev, pin);
+			if (val < 0) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			char out[4];
+			snprintf(out, sizeof(out), "%d", val ? 1 : 0);
+			at_uart_send_line(out);
+			return;
+		}
+		/* PWM/ADC not implemented */
+		at_uart_send_line("ERROR");
+		return;
+	}
+
+	/* Check for AT+GPIOSET */
+	if (strncmp(normalized, "AT+GPIOSET", 10) == 0) {
+		const char *param_str = original_cmd;
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "GPIOSET", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (*param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		const char *eq = strchr(param_str, '=');
+		if (eq == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		char ctrlpin_buf[16];
+		size_t ctrlpin_len = eq - param_str;
+		if (ctrlpin_len == 0 || ctrlpin_len >= sizeof(ctrlpin_buf)) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		memcpy(ctrlpin_buf, param_str, ctrlpin_len);
+		ctrlpin_buf[ctrlpin_len] = '\0';
+		uint8_t ctrl = 0, pin = 0;
+		if (parse_ctrl_pin(ctrlpin_buf, &ctrl, &pin) != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		struct at_gpio_cfg_entry *cfg = gpio_cfg_find(ctrl, pin);
+		if (cfg == NULL || cfg->mode == AT_GPIO_MODE_NONE) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		const char *val_str = eq + 1;
+		if (cfg->mode == AT_GPIO_MODE_DOUT) {
+			if (strcmp(val_str, "1") == 0) {
+				gpio_pin_set(cfg->gpio_dev, pin, 1);
+				cfg->last_level = 1;
+				at_uart_send_line("OK");
+				return;
+			} else if (strcmp(val_str, "0") == 0) {
+				gpio_pin_set(cfg->gpio_dev, pin, 0);
+				cfg->last_level = 0;
+				at_uart_send_line("OK");
+				return;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+		/* PWM/ADC not implemented */
+		at_uart_send_line("ERROR");
 		return;
 	}
 

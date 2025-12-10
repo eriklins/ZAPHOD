@@ -592,6 +592,19 @@ Modes at a glance
   - Example: `AT+GATTSUPD svc=0,char=0,data=010203` - Update characteristic 0 in service 0 with hex data
   - Example: `AT+GATTSUPD svc=0,char=0,fmt=asc,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
 
+### GPIO Runtime Commands (non-persistent)
+
+- `AT+GPIOCFG <ctrl>.<pin>=din|dout|ain|pwm[,pull=up|down|none][,freq=<hz>]`
+  - Configure a pin on GPIO controller `<ctrl>` (e.g., `gpio1.10`).
+  - Supported now: `din` (input) with optional `pull=up|down|none`, `dout` (output). `ain` and `pwm` return `ERROR` on this platform.
+- `AT+GPIOGET <ctrl>.<pin>`
+  - For `din`/`dout`, returns `0` or `1`. Other modes return `ERROR`.
+- `AT+GPIOSET <ctrl>.<pin>=0|1`
+  - For `dout`, sets the level and returns `OK`. Other modes return `ERROR`.
+Notes:
+- Not stored in NVS; lost on reset.
+- Available controllers depend on the board devicetree (e.g., gpio0/gpio1/gpio2/gpio9).
+
 
 ### Asynchronous Events
 
