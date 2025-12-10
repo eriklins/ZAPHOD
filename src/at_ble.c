@@ -1167,12 +1167,6 @@ int at_ble_init(void)
 {
 	int err;
 
-	/* Validate that CONFIG_BT_MAX_CONN is at least as large as CONFIG_ZAPHOD_BT_MAX_CONN */
-	if (CONFIG_BT_MAX_CONN < CONFIG_ZAPHOD_BT_MAX_CONN) {
-		printk("ERROR: CONFIG_BT_MAX_CONN (%d) must be >= CONFIG_ZAPHOD_BT_MAX_CONN (%d)\n",
-		       CONFIG_BT_MAX_CONN, CONFIG_ZAPHOD_BT_MAX_CONN);
-		return -EINVAL;
-	}
 
 	err = bt_enable(NULL);
 	if (err) {
@@ -1458,7 +1452,7 @@ struct conn_slot {
 	bool mtu_exchange_in_progress;
 };
 
-static struct conn_slot conn_slots[CONFIG_ZAPHOD_BT_MAX_CONN];
+static struct conn_slot conn_slots[CONFIG_BT_MAX_CONN];
 
 
 

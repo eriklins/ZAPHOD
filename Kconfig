@@ -6,16 +6,6 @@ source "Kconfig.zephyr"
 
 menu "ZAPHOD BLE Configuration"
 
-config ZAPHOD_BT_MAX_CONN
-	int "Maximum number of simultaneous BLE connections"
-	default 8
-	range 1 8
-	help
-	  Maximum number of simultaneous BLE connections supported by the
-	  ZAPHOD application. This must be less than or equal to CONFIG_BT_MAX_CONN.
-	  Higher values require more RAM (approximately 4.1 KB per connection).
-	  A runtime check ensures this does not exceed CONFIG_BT_MAX_CONN.
-
 config ZAPHOD_MAX_GATT_SERVICES
 	int "Maximum number of GATT services per connection"
 	default 16
