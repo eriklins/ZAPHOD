@@ -1138,7 +1138,7 @@ static void at_ble_apply_adv_autostart(void)
 		return;
 	}
 
-	printk("Advertisement autostart: type=%s, interval=%u ms\n", adv_type_str, interval_ms);
+	/* Autostart succeeded */
 }
 
 /* Check if a security level is compatible with current iocap setting */

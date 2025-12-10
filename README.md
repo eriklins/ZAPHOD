@@ -18,6 +18,7 @@ Key capabilities
 - ATS settings: persistent configuration for advertising, scanning, PHY, security, VSP UUIDs/props, GPIO connection indicator, and more.
 - Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.
 - UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.
+- GPIO: persistent `ATS gpio_conn` for connection-driven output, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
 
 Modes at a glance
 - AT Command Mode: issue commands over UART, receive responses/events, use ATS for persistent config.
