@@ -677,7 +677,12 @@ static int validate_vsp_tx_props_value(const char *value)
 	}
 
 	/* At least one must be present */
-	return (has_rd || has_not || has_ind) ? 0 : -EINVAL;
+	/* Require at least notify or indicate; rd is optional */
+	if (!has_not && !has_ind) {
+		return -EINVAL;
+	}
+
+	return 0;
 }
 
 /* Validate iocap value - checks each pipe-separated token */

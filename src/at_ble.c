@@ -2161,6 +2161,12 @@ static void vsp_periph_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 
 	if (conn_ref == NULL || (!notify && !indicate)) {
 		/* Disable */
+		if (vsp_periph.active) {
+			char line[64];
+			snprintf(line, sizeof(line), "VSP_MODE_INACTIVE id=%u,reason=unsubscribed",
+				 bt_conn_index(vsp_periph.conn));
+			at_uart_send_line(line);
+		}
 		vsp_periph_clear_active_connection();
 		return;
 	}
@@ -2172,6 +2178,10 @@ static void vsp_periph_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 	vsp_periph.active = vsp_periph.tx_notify_enabled || vsp_periph.tx_indicate_enabled;
 
 	if (vsp_periph.active) {
+		char line[48];
+		snprintf(line, sizeof(line), "VSP_MODE_ACTIVE id=%u",
+			 bt_conn_index(vsp_periph.conn));
+		at_uart_send_line(line);
 		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
 	}
 }
@@ -3814,6 +3824,20 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	}
 
 	conn_slot_reset(slot);
+
+	/* If we host VSP as a peripheral and autostart is enabled, restart advertising */
+	if (vsp_periph.setting_enabled) {
+		char adv_autostart_str[32];
+		int ret = at_settings_get_string("adv_autostart", adv_autostart_str,
+						 sizeof(adv_autostart_str));
+		if (ret >= 0 && !(adv_autostart_str[0] == 'n' || adv_autostart_str[0] == 'N')) {
+			int adv_ret = at_ble_adv_restart();
+			printk("VSP_PERIPH: adv restart ret=%d\n", adv_ret);
+		} else {
+			printk("VSP_PERIPH: adv restart skipped (ret=%d, val=%c)\n",
+			       ret, ret >= 0 ? adv_autostart_str[0] : '?');
+		}
+	}
 }
 
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
@@ -3842,7 +3866,8 @@ static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *inf
 	}
 
 	/* Suppress PHY_CHANGED output for VSP connections (only show errors) */
-	if (slot->is_vsp) {
+	/* If we are hosting VSP (peripheral) or in VSP central mode, skip */
+	if (slot->is_vsp || vsp_periph.setting_enabled) {
 		return;
 	}
 
