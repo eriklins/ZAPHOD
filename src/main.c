@@ -112,7 +112,7 @@ static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
 #define AT_CMD_VERSION_MINOR 1
-#define AT_CMD_VERSION_PATCH 2
+#define AT_CMD_VERSION_PATCH 3
 
 /* Supported PHY information (bitfield) */
 
@@ -373,12 +373,12 @@ static void at_process_command(const char *cmd)
 
 			/* Format MAC address as XXXXXXXXXXXX (no colons) */
 			snprintf(mac_str, sizeof(mac_str), "%02X%02X%02X%02X%02X%02X",
-				 (uint8_t)(addr0 >> 0),
-				 (uint8_t)(addr0 >> 8),
-				 (uint8_t)(addr0 >> 16),
-				 (uint8_t)(addr0 >> 24),
+				 (uint8_t)(addr1 >> 8),
 				 (uint8_t)(addr1 >> 0),
-				 (uint8_t)(addr1 >> 8));
+				 (uint8_t)(addr0 >> 24),
+				 (uint8_t)(addr0 >> 16),
+				 (uint8_t)(addr0 >> 8),
+				 (uint8_t)(addr0 >> 0));
 			at_uart_send_line(mac_str);
 			return;
 		}
@@ -1487,7 +1487,6 @@ static void at_process_command(const char *cmd)
 		bool is_scan_response = false; /* Default: adv */
 		uint8_t ad_type = 0;
 		bool has_ad = false;
-		const char *fmt = "hex"; /* Default: hex */
 		const char *data_str = NULL;
 
 		/* Parse key=value pairs separated by commas */
@@ -1552,38 +1551,6 @@ static void at_process_command(const char *cmd)
 				has_ad = true;
 				param_str = endptr;
 			}
-			/* Parse fmt= parameter (case insensitive) */
-			else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
-				param_str += 4;
-				/* Find the end of the value */
-				const char *value_start = param_str;
-				const char *value_end = param_str;
-				while (*value_end != '\0' && *value_end != ',' &&
-				       !isspace((unsigned char)*value_end)) {
-					value_end++;
-				}
-				size_t value_len = value_end - value_start;
-				if (value_len == 0 || value_len >= 8) {
-					at_uart_send_line("ERROR");
-					return;
-				}
-				char value_buf[8];
-				memcpy(value_buf, value_start, value_len);
-				value_buf[value_len] = '\0';
-				/* Convert to lowercase */
-				for (size_t i = 0; i < value_len; i++) {
-					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
-				}
-				if (strcmp(value_buf, "hex") == 0) {
-					fmt = "hex";
-				} else if (strcmp(value_buf, "asc") == 0) {
-					fmt = "asc";
-				} else {
-					at_uart_send_line("ERROR");
-					return;
-				}
-				param_str = value_end;
-			}
 			/* Parse data= parameter */
 			else if (strncasecmp_local(param_str, "data=", 5) == 0) {
 				param_str += 5;
@@ -1637,6 +1604,7 @@ static void at_process_command(const char *cmd)
 
 		/* Call BLE function to add element */
 		size_t index;
+		const char *fmt = (data_str != NULL && data_str[0] == '"') ? "asc" : "hex";
 		int err = at_ble_adv_add(is_scan_response, ad_type, fmt, data_str, &index);
 		if (err != 0) {
 			at_uart_send_line("ERROR");
@@ -1928,7 +1896,6 @@ static void at_process_command(const char *cmd)
 		bool is_scan_response = false; /* Default: adv */
 		size_t index = 0;
 		bool has_index = false;
-		const char *fmt = "hex"; /* Default: hex */
 		const char *data_str = NULL;
 
 		/* Parse key=value pairs separated by commas */
@@ -1989,38 +1956,6 @@ static void at_process_command(const char *cmd)
 				has_index = true;
 				param_str = endptr;
 			}
-			/* Parse fmt= parameter (case insensitive) */
-			else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
-				param_str += 4;
-				/* Find the end of the value */
-				const char *value_start = param_str;
-				const char *value_end = param_str;
-				while (*value_end != '\0' && *value_end != ',' &&
-				       !isspace((unsigned char)*value_end)) {
-					value_end++;
-				}
-				size_t value_len = value_end - value_start;
-				if (value_len == 0 || value_len >= 8) {
-					at_uart_send_line("ERROR");
-					return;
-				}
-				char value_buf[8];
-				memcpy(value_buf, value_start, value_len);
-				value_buf[value_len] = '\0';
-				/* Convert to lowercase */
-				for (size_t i = 0; i < value_len; i++) {
-					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
-				}
-				if (strcmp(value_buf, "hex") == 0) {
-					fmt = "hex";
-				} else if (strcmp(value_buf, "asc") == 0) {
-					fmt = "asc";
-				} else {
-					at_uart_send_line("ERROR");
-					return;
-				}
-				param_str = value_end;
-			}
 			/* Parse data= parameter */
 			else if (strncasecmp_local(param_str, "data=", 5) == 0) {
 				param_str += 5;
@@ -2073,6 +2008,7 @@ static void at_process_command(const char *cmd)
 		}
 
 		/* Call BLE function to change element */
+		const char *fmt = (data_str != NULL && data_str[0] == '"') ? "asc" : "hex";
 		int err = at_ble_adv_change(is_scan_response, index, fmt, data_str);
 		if (err != 0) {
 			at_uart_send_line("ERROR");
@@ -2670,12 +2606,11 @@ static void at_process_command(const char *cmd)
 			param_str++;
 		}
 
-		/* Parse parameters: svc=<n>,char=<n>[,fmt=hex|asc],data=<hex|"ASCII"> */
+		/* Parse parameters: svc=<n>,char=<n>,data=<hex|"ASCII"> */
 		bool has_svc = false;
 		uint16_t svc_idx = 0;
 		bool has_char = false;
 		uint16_t char_idx = 0;
-		bool has_fmt = false;
 		bool fmt_ascii = false;
 		bool has_data = false;
 		const char *data_str = NULL;
@@ -2712,20 +2647,6 @@ static void at_process_command(const char *cmd)
 				char_idx = (uint16_t)val;
 				has_char = true;
 				param_str = endptr;
-			} else if (strncmp(param_str, "fmt=", 4) == 0) {
-				param_str += 4;
-				if (strncmp(param_str, "hex", 3) == 0) {
-					fmt_ascii = false;
-					has_fmt = true;
-					param_str += 3;
-				} else if (strncmp(param_str, "asc", 3) == 0) {
-					fmt_ascii = true;
-					has_fmt = true;
-					param_str += 3;
-				} else {
-					at_uart_send_line("ERROR");
-					return;
-				}
 			} else if (strncmp(param_str, "data=", 5) == 0) {
 				param_str += 5;
 				data_str = param_str;
@@ -2742,6 +2663,13 @@ static void at_process_command(const char *cmd)
 		if (!has_svc || !has_char || !has_data || data_str == NULL) {
 			at_uart_send_line("ERROR");
 			return;
+		}
+
+		/* Infer format from leading quote */
+		if (data_str[0] == '"') {
+			fmt_ascii = true;
+		} else {
+			fmt_ascii = false;
 		}
 
 		/* Update characteristic value */
@@ -4154,10 +4082,7 @@ static void at_process_command(const char *cmd)
 		uint16_t svc_idx = 0;
 		uint16_t char_idx = 0;
 		uint16_t desc_idx = 0;
-		enum {
-			FMT_HEX = 0,
-			FMT_ASC = 1
-		} fmt = FMT_HEX; /* Default to hex */
+		bool fmt_ascii = false; /* inferred later */
 
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
 		    (param_str[1] == 'T' || param_str[1] == 't')) {
@@ -4256,10 +4181,10 @@ static void at_process_command(const char *cmd)
 			} else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
 				param_str += 4;
 				if (strncasecmp_local(param_str, "hex", 3) == 0) {
-					fmt = FMT_HEX;
+					fmt_ascii = false;
 					param_str += 3;
 				} else if (strncasecmp_local(param_str, "asc", 3) == 0) {
-					fmt = FMT_ASC;
+					fmt_ascii = true;
 					param_str += 3;
 				} else {
 					at_uart_send_line("ERROR");
@@ -4290,7 +4215,7 @@ static void at_process_command(const char *cmd)
 		}
 
 		int ret = at_ble_gattread(slot_id, svc_idx, char_idx, desc_idx, has_desc,
-					   (fmt == FMT_ASC));
+					   fmt_ascii);
 		if (ret < 0) {
 			at_uart_send_line("ERROR");
 			return;
@@ -4318,10 +4243,7 @@ static void at_process_command(const char *cmd)
 		enum at_gatt_write_mode write_mode = AT_GATT_WRITE_MODE_AUTO;
 		uint8_t write_data[512];
 		size_t write_data_len = 0;
-		enum {
-			FMT_HEX = 0,
-			FMT_ASC = 1
-		} fmt = FMT_HEX; /* Default to hex */
+		bool fmt_ascii = false; /* inferred from data */
 
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
 		    (param_str[1] == 'T' || param_str[1] == 't')) {
@@ -4417,18 +4339,6 @@ static void at_process_command(const char *cmd)
 				desc_idx = (uint16_t)value;
 				param_str = endptr;
 				has_desc = true;
-			} else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
-				param_str += 4;
-				if (strncasecmp_local(param_str, "hex", 3) == 0) {
-					fmt = FMT_HEX;
-					param_str += 3;
-				} else if (strncasecmp_local(param_str, "asc", 3) == 0) {
-					fmt = FMT_ASC;
-					param_str += 3;
-				} else {
-					at_uart_send_line("ERROR");
-					return;
-				}
 			} else if (strncasecmp_local(param_str, "wr=", 3) == 0) {
 				param_str += 3;
 				if (wr_specified) {
@@ -4451,9 +4361,40 @@ static void at_process_command(const char *cmd)
 			} else if (strncasecmp_local(param_str, "data=", 5) == 0) {
 				param_str += 5;
 
-				if (fmt == FMT_HEX) {
+				/* Infer format from leading quote */
+				if (*param_str == '"') {
+					fmt_ascii = true;
+				} else {
+					fmt_ascii = false;
+				}
+
+				if (fmt_ascii) {
+					/* ASCII format: data="..." */
+					const char *data_start = param_str;
+
+					if (*data_start != '"') {
+						at_uart_send_line("ERROR");
+						return;
+					}
+
+					data_start++; /* Skip opening quote */
+					const char *data_end = strchr(data_start, '"');
+					if (data_end == NULL) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+
+					size_t ascii_len = data_end - data_start;
+					if (ascii_len > sizeof(write_data)) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+
+					memcpy(write_data, data_start, ascii_len);
+					write_data_len = ascii_len;
+					param_str = data_end + 1; /* Move past closing quote */
+				} else {
 					/* Hex format: data=<hex> */
-					/* Find the end of the hex string (comma or whitespace or end) */
 					const char *hex_start = param_str;
 					const char *hex_end = param_str;
 
@@ -4462,14 +4403,12 @@ static void at_process_command(const char *cmd)
 						hex_end++;
 					}
 
-					/* Extract hex string */
 					size_t hex_len = hex_end - hex_start;
 					if (hex_len == 0 || hex_len > (sizeof(write_data) * 2)) {
 						at_uart_send_line("ERROR");
 						return;
 					}
 
-					/* Parse hex string to bytes */
 					char hex_buf[1025]; /* Max 512 bytes * 2 chars + null */
 					if (hex_len >= sizeof(hex_buf)) {
 						at_uart_send_line("ERROR");
@@ -4478,7 +4417,6 @@ static void at_process_command(const char *cmd)
 					memcpy(hex_buf, hex_start, hex_len);
 					hex_buf[hex_len] = '\0';
 
-					/* Parse hex string */
 					if (hex_len % 2 != 0) {
 						at_uart_send_line("ERROR");
 						return;
@@ -4499,34 +4437,6 @@ static void at_process_command(const char *cmd)
 
 					write_data_len = hex_len / 2;
 					param_str = hex_end;
-				} else {
-					/* ASCII format: data="..." */
-					const char *data_start = param_str;
-
-					/* Check if data is quoted */
-					if (*data_start != '"') {
-						at_uart_send_line("ERROR");
-						return;
-					}
-
-					data_start++; /* Skip opening quote */
-					const char *data_end = strchr(data_start, '"');
-					if (data_end == NULL) {
-						at_uart_send_line("ERROR");
-						return;
-					}
-
-					/* Extract ASCII string */
-					size_t ascii_len = data_end - data_start;
-					if (ascii_len > sizeof(write_data)) {
-						at_uart_send_line("ERROR");
-						return;
-					}
-
-					/* Copy ASCII string directly to write_data */
-					memcpy(write_data, data_start, ascii_len);
-					write_data_len = ascii_len;
-					param_str = data_end + 1; /* Move past closing quote */
 				}
 
 				has_data = true;
@@ -4854,8 +4764,8 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
 		at_uart_send_line("  AT+CONNECTX [id=<n>]");
 		at_uart_send_line("  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]");
-		at_uart_send_line("  AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>][,fmt=<hex|asc>],data=<hex>|\"<ascii>\"");
-		at_uart_send_line("  AT+ADVCHANGE rpt=<adv|scn>,idx=<n>[,fmt=<hex|asc>],data=<hex>|\"<ascii>\"");
+		at_uart_send_line("  AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>],data=<hex>|\"<ascii>\"");
+		at_uart_send_line("  AT+ADVCHANGE rpt=<adv|scn>,idx=<n>,data=<hex>|\"<ascii>\"");
 		at_uart_send_line("  AT+ADVCLR [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+ADVSTART type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>");
 		at_uart_send_line("  AT+ADVSTOP");
@@ -4865,7 +4775,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+ADVDEL [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]");
 		at_uart_send_line("  AT+GATTSREG");
-		at_uart_send_line("  AT+GATTSUPD svc=<n>,char=<n>[,fmt=hex|asc],data=<hex|\"ASCII\">");
+		at_uart_send_line("  AT+GATTSUPD svc=<n>,char=<n>,data=<hex|\"ASCII\">");
 		at_uart_send_line("  AT+REQMTU id=<n>");
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");
@@ -4876,7 +4786,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+BONDLIST");
 		at_uart_send_line("  AT+GATTQUERY id=<n>");
 		at_uart_send_line("  AT+GATTREAD id=<n>,svc=<n>,char=<n>[,desc=<n>][,fmt=hex|asc]");
-		at_uart_send_line("  AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|\"<ascii>\"");
+		at_uart_send_line("  AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c],data=<hex>|\"<ascii>\"");
 		at_uart_send_line("  AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]");
 		at_uart_send_line("  AT+GATTSUBX id=<n>,svc=<n>,char=<n>");
 		at_uart_send_line("  AT+HELP");

@@ -5144,12 +5144,12 @@ int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const c
 	size_t data_len = 0;
 	int err;
 
-	if (fmt == NULL || data_str == NULL || out_index == NULL) {
+	if (data_str == NULL || out_index == NULL) {
 		return -EINVAL;
 	}
 
 	/* Parse data based on format */
-	if (strcmp(fmt, "hex") == 0) {
+	if (fmt == NULL || strcmp(fmt, "hex") == 0) {
 		err = parse_hex_string(data_str, data_buf, &data_len, sizeof(data_buf));
 		if (err != 0) {
 			return err;
@@ -5240,7 +5240,7 @@ int at_ble_adv_change(bool is_scan_response, size_t index, const char *fmt, cons
 	struct adv_element *elements;
 	size_t *count;
 
-	if (fmt == NULL || data_str == NULL) {
+	if (data_str == NULL) {
 		return -EINVAL;
 	}
 
@@ -5261,7 +5261,7 @@ int at_ble_adv_change(bool is_scan_response, size_t index, const char *fmt, cons
 	uint8_t type = elements[index].type;
 
 	/* Parse data based on format */
-	if (strcmp(fmt, "hex") == 0) {
+	if (fmt == NULL || strcmp(fmt, "hex") == 0) {
 		err = parse_hex_string(data_str, data_buf, &data_len, sizeof(data_buf));
 		if (err != 0) {
 			return err;

@@ -2,6 +2,8 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
+Version: 0.1.3
+
 ## Overview
 
 This project implements a Zephyr-based BLE firmware with two primary operating modes:
@@ -322,7 +324,7 @@ Modes at a glance
   - Example: `AT+GATTREAD id=0,svc=0,char=1` reads characteristic value at service 0, characteristic 1 (returns hex format)
   - Example: `AT+GATTREAD id=0,svc=0,char=1,fmt=asc` reads characteristic value at service 0, characteristic 1 (returns ASCII format)
   - Example: `AT+GATTREAD id=0,svc=0,char=1,desc=0` reads descriptor 0 of characteristic 1 in service 0
-- `AT+GATTWRITE id=<slot>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|"<ascii>"` - Write to a characteristic or descriptor value
+- `AT+GATTWRITE id=<slot>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c],data=<hex>|"<ascii>"` - Write to a characteristic or descriptor value
   - `id=<slot>` - Connection slot index (mandatory)
   - `svc=<n>` - Service index from GATT table (mandatory)
   - `char=<n>` - Characteristic index within the service (mandatory)
@@ -331,19 +333,16 @@ Modes at a glance
     - `wr=r` - Force write with request/response (`wrr`)
     - `wr=c` - Force write command (`wrc`)
     - Using `wr=` on descriptors or on characteristics lacking either property returns `ERROR`
-  - `fmt=hex|asc` - Optional format specifier (default: `hex`)
-    - `fmt=hex` - Data is provided as an ASCII hex string (e.g., `data=010203`)
-    - `fmt=asc` - Data is provided as an ASCII string in double quotes (e.g., `data="Hello World"`)
   - `data=<hex>` or `data="<ascii>"` - Data to write (mandatory)
-    - For `fmt=hex` (default): ASCII hex string (e.g., `data=010203` for bytes 0x01, 0x02, 0x03)
-    - For `fmt=asc`: ASCII string in double quotes, can contain spaces (e.g., `data="Hello World"`)
-  - Multiple parameters are separated by commas (e.g., `id=0,svc=0,char=1,data=010203` or `id=0,svc=0,char=1,fmt=asc,data="Hello"`)
+    - Unquoted: ASCII hex string (e.g., `data=010203` for bytes 0x01, 0x02, 0x03`)
+    - Quoted: ASCII string in double quotes, can contain spaces (e.g., `data="Hello World"`)
+  - Multiple parameters are separated by commas (e.g., `id=0,svc=0,char=1,data=010203` or `id=0,svc=0,char=1,data="Hello"`)
   - Returns `OK` immediately if write started
   - On success sends `GATTWR id=<slot>,status=OK` asynchronously
   - On error sends `GATTWR id=<slot>,status=ERROR,err=<code>` asynchronously
   - The write method (with response vs. without response) is automatically selected based on the characteristic's properties
   - Example: `AT+GATTWRITE id=0,svc=0,char=1,data=010203` writes bytes 0x01, 0x02, 0x03 to characteristic value at service 0, characteristic 1
-  - Example: `AT+GATTWRITE id=0,svc=0,char=1,fmt=asc,data="Hello"` writes the ASCII string "Hello" to characteristic value at service 0, characteristic 1
+  - Example: `AT+GATTWRITE id=0,svc=0,char=1,data="Hello"` writes the ASCII string "Hello" to characteristic value at service 0, characteristic 1
   - Example: `AT+GATTWRITE id=0,svc=0,char=1,wr=c,data=01` forces a write command on a characteristic that supports both `wrr` and `wrc`
   - Example: `AT+GATTWRITE id=0,svc=0,char=1,desc=0,data=FF` writes byte 0xFF to descriptor 0 of characteristic 1 in service 0
 - `AT+GATTSUB id=<slot>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]` - Subscribe to notifications/indications for a characteristic value
