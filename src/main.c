@@ -371,6 +371,9 @@ static void at_process_command(const char *cmd)
 			uint32_t addr0 = NRF_FICR->DEVICEADDR[0];
 			uint32_t addr1 = NRF_FICR->DEVICEADDR[1];
 
+			/* Force address type bits to '11' for public/static display */
+			addr1 |= (3u << 14);
+
 			/* Format MAC address as XXXXXXXXXXXX (no colons) */
 			snprintf(mac_str, sizeof(mac_str), "%02X%02X%02X%02X%02X%02X",
 				 (uint8_t)(addr1 >> 8),
