@@ -693,7 +693,7 @@ Notes:
 
 ### Command Format
 
-- Commands are terminated with `\r` (carriage return)
+- Commands are terminated with `\r` (<CR> or carriage return)
 - Responses are also terminated with `\r`
 - Empty lines are ignored
 - Commands are case-insensitive (automatically converted to uppercase)
