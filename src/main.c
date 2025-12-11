@@ -1274,6 +1274,7 @@ static void at_process_command(const char *cmd)
 		char *endptr;
 		long timeout_sec = 0;
 		enum at_ble_output_format output_format = AT_BLE_OUTPUT_FORMAT_COMPACT;
+		bool phy_overridden = false;
 
 		/* Require space before parameters (if parameters are present) */
 		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
@@ -1359,7 +1360,8 @@ static void at_process_command(const char *cmd)
 					return;
 				}
 
-					param_str = value_end;
+				phy_overridden = true;
+				param_str = value_end;
 			} else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
 				param_str += 4;
 
@@ -1410,6 +1412,14 @@ static void at_process_command(const char *cmd)
 				param_str++; /* Skip comma */
 			} else if (*param_str != '\0') {
 				/* Unexpected character */
+				at_uart_send_line("ERROR");
+				return;
+			}
+		}
+
+		/* If no phy= provided, reset to default 1M for this scan */
+		if (!phy_overridden) {
+			if (at_ble_scan_set_phy(BT_GAP_LE_PHY_1M) < 0) {
 				at_uart_send_line("ERROR");
 				return;
 			}
