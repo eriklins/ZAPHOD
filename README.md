@@ -38,7 +38,7 @@ Modes at a glance
   - General information:
      - `name` - Returns identifier string
      - `board` - Returns board identifier
-     - `app_ver` - Returns application version (major.minor)
+     - `app_ver` - Returns application version (major.minor.patch)
      - `zep_ver` - Returns Zephyr kernel version
   - BLE-related settings:
      - `ble_mac` - Returns BLE MAC address (XXXXXXXXXXXX format, no colons)
@@ -64,7 +64,7 @@ Modes at a glance
   - Example: `AT S scan_interval?` returns `0...96...16384` (min...default...max)
 - `AT S ?` or `ATS ?` - List all available configuration parameter names
   - Returns a comma-separated list of all available configuration keys (no "OK" prefix)
-  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, conn_timeout, sup_timeout, conn_int_min, conn_int_max, iocap, bondable, vsp_svc_uuid, vsp_tx_uuid, vsp_rx_uuid, vsp_wr_mode, vsp_mode, vsp_tx_props, adv_autostart, gattsrd_event, gpio_conn`
+  - Example: `AT S ?` returns `scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, ...`
 - `AT S restore` or `ATS restore` - Restore all configuration parameters to their default values
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success

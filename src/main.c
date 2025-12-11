@@ -112,6 +112,7 @@ static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
 #define AT_CMD_VERSION_MINOR 1
+#define AT_CMD_VERSION_PATCH 2
 
 /* Supported PHY information (bitfield) */
 
@@ -353,8 +354,9 @@ static void at_process_command(const char *cmd)
 
 		if (strcmp(key_buf, "app_ver") == 0) {
 			char version_str[16];
-			snprintf(version_str, sizeof(version_str), "%d.%d",
-				 AT_CMD_VERSION_MAJOR, AT_CMD_VERSION_MINOR);
+			snprintf(version_str, sizeof(version_str), "%d.%d.%d",
+				 AT_CMD_VERSION_MAJOR, AT_CMD_VERSION_MINOR,
+				 AT_CMD_VERSION_PATCH);
 			at_uart_send_line(version_str);
 			return;
 		}
