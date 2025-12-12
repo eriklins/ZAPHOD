@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.1.5
+Version: 0.1.6
 
 ## Overview
 
@@ -13,7 +13,8 @@ This project implements a Zephyr-based BLE firmware with two primary operating m
   - **Central VSP:** The device connects to a peer hosting the VSP service; UART data is bridged to/from the peer’s VSP RX/TX characteristics (notifications/indications for TX, writes for RX).
   - **Peripheral VSP:** The device hosts the VSP service itself (UUIDs configurable via ATS). Peers subscribe to TX (notify/indicate/read) and write to RX; UART traffic is bridged both directions.
 
-Key capabilities
+**Key capabilities:**
+
 - BLE central & peripheral roles with concurrent connections.
 - GATT client: discover, read, write, subscribe (notify/indicate), MTU exchange.
 - GATT server: dynamic services/characteristics, CCC handling, read/write events, configurable VSP hosting, configurable TX properties (`rd|not|ind`) and write mode preference.
@@ -635,9 +636,9 @@ Compose and register services/characteristics/descriptors hosted by ZAPHOD, and 
 ### GPIO Runtime Commands (non-persistent)
 Configure and query GPIOs at runtime without touching persistent ATS settings.
 
-- `AT+GPIOCFG <ctrl>.<pin>=din|dout|ain|pwm[,pull=up|down|none][,freq=<hz>]`
+- `AT+GPIOCFG <ctrl>.<pin>=din|dout|ain|pwm[,pull=up|down|none][,int=hi|lo|both|off][,freq=<hz>]`
   - Configure a pin on GPIO controller `<ctrl>` (e.g., `gpio1.10`).
-  - Supported now: `din` (input) with optional `pull=up|down|none`, `dout` (output). `ain` and `pwm` return `ERROR` on this platform.
+  - Supported now: `din` (input) with optional `pull=up|down|none` and optional edge interrupt `int=hi|lo|both|off`; `dout` (output). `ain` and `pwm` return `ERROR` on this platform.
 - `AT+GPIOGET <ctrl>.<pin>`
   - For `din`/`dout`, returns `0` or `1`. Other modes return `ERROR`.
 - `AT+GPIOSET <ctrl>.<pin>=0|1`
@@ -736,6 +737,11 @@ Indications of VSP mode changes and data-path activity.
 - `VSP_TX_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP TX characteristic UUID is not found in the VSP service
 - `VSP_RX_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP RX characteristic UUID is not found in the VSP service
 - `VSP_MODE_ERROR id=<slot>,err=<error>` - Sent when VSP mode activation fails (e.g., `tx_char_no_notify`, `subscribe_failed`)
+
+#### GPIO Pin Events
+Interrupts based on GPIO pin change.
+
+- `GPIOINT <ctrl>.<pin>=hi|lo` - GPIO input interrupt event triggered on configured edge(s)
 
 ### Command Format
 Syntax rules and conventions for composing AT commands and parsing responses.

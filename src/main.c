@@ -24,6 +24,7 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/kernel.h>
 #include <soc.h>
 
 #include "at_uart.h"
@@ -35,7 +36,7 @@
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
 #define AT_CMD_VERSION_MINOR 1
-#define AT_CMD_VERSION_PATCH 5
+#define AT_CMD_VERSION_PATCH 6
 
 
 #define AT_CMD_BUFFER_LEN 1280
@@ -58,6 +59,10 @@ struct at_gpio_cfg_entry {
 	uint32_t pwm_freq_hz;
 	uint8_t pwm_duty_percent;
 	int last_level;
+	bool int_enabled;
+	uint32_t int_flags;
+	struct gpio_callback int_cb;
+	struct k_work int_work;
 };
 
 #if DT_NODE_EXISTS(DT_NODELABEL(gpio0))
@@ -181,6 +186,8 @@ static int parse_ctrl_pin(const char *str, uint8_t *out_ctrl, uint8_t *out_pin)
 	return 0;
 }
 
+static void gpio_int_work_handler(struct k_work *work);
+
 static struct at_gpio_cfg_entry *gpio_cfg_find(uint8_t ctrl, uint8_t pin)
 {
 	for (size_t i = 0; i < AT_GPIO_MAX_CFG; i++) {
@@ -209,10 +216,81 @@ static struct at_gpio_cfg_entry *gpio_cfg_alloc(uint8_t ctrl, uint8_t pin)
 			at_gpio_cfg[i].pwm_freq_hz = 0;
 			at_gpio_cfg[i].pwm_duty_percent = 0;
 			at_gpio_cfg[i].last_level = 0;
+			at_gpio_cfg[i].int_enabled = false;
+			at_gpio_cfg[i].int_flags = GPIO_INT_DISABLE;
+			memset(&at_gpio_cfg[i].int_cb, 0, sizeof(at_gpio_cfg[i].int_cb));
+			k_work_init(&at_gpio_cfg[i].int_work, gpio_int_work_handler);
 			return &at_gpio_cfg[i];
 		}
 	}
 	return NULL;
+}
+
+static void gpio_cfg_disable_interrupt(struct at_gpio_cfg_entry *cfg)
+{
+	if (cfg == NULL || !cfg->int_enabled) {
+		return;
+	}
+
+	gpio_pin_interrupt_configure(cfg->gpio_dev, cfg->pin, GPIO_INT_DISABLE);
+	gpio_remove_callback(cfg->gpio_dev, &cfg->int_cb);
+	cfg->int_enabled = false;
+	cfg->int_flags = GPIO_INT_DISABLE;
+}
+
+static void gpio_int_work_handler(struct k_work *work)
+{
+	struct at_gpio_cfg_entry *cfg = CONTAINER_OF(work, struct at_gpio_cfg_entry, int_work);
+
+	if (!cfg->in_use || cfg->mode != AT_GPIO_MODE_DIN) {
+		return;
+	}
+
+	int val = gpio_pin_get(cfg->gpio_dev, cfg->pin);
+	if (val < 0) {
+		return;
+	}
+
+	char msg[32];
+	snprintf(msg, sizeof(msg), "GPIOINT %u.%u=%s", cfg->controller, cfg->pin, val ? "hi" : "lo");
+	at_uart_send_line(msg);
+}
+
+static void gpio_int_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(pins);
+
+	struct at_gpio_cfg_entry *cfg = CONTAINER_OF(cb, struct at_gpio_cfg_entry, int_cb);
+	(void)k_work_submit(&cfg->int_work);
+}
+
+static int gpio_cfg_enable_interrupt(struct at_gpio_cfg_entry *cfg, uint32_t int_flags)
+{
+	int ret;
+
+	if (cfg == NULL || cfg->gpio_dev == NULL) {
+		return -EINVAL;
+	}
+
+	/* Ensure callbacks are fresh */
+	gpio_cfg_disable_interrupt(cfg);
+
+	gpio_init_callback(&cfg->int_cb, gpio_int_callback, BIT(cfg->pin));
+	ret = gpio_add_callback(cfg->gpio_dev, &cfg->int_cb);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = gpio_pin_interrupt_configure(cfg->gpio_dev, cfg->pin, int_flags);
+	if (ret != 0) {
+		gpio_remove_callback(cfg->gpio_dev, &cfg->int_cb);
+		return ret;
+	}
+
+	cfg->int_enabled = true;
+	cfg->int_flags = int_flags;
+	return 0;
 }
 
 /* Normalize AT command by handling spaces and case */
@@ -1069,6 +1147,8 @@ static void at_process_command(const char *cmd)
 		}
 		uint32_t freq_hz = 0;
 		int pull_cfg = 0;
+		uint32_t int_flags = GPIO_INT_DISABLE;
+		bool int_set = false;
 		/* Parse optional key=value tokens after the mode, separated by commas */
 		const char *param_iter = (comma != NULL) ? (comma + 1) : NULL;
 		while (param_iter != NULL && *param_iter != '\0') {
@@ -1118,6 +1198,29 @@ static void at_process_command(const char *cmd)
 					at_uart_send_line("ERROR");
 					return;
 				}
+			} else if (tok_len >= 5 && strncasecmp_local(param_iter, "int=", 4) == 0) {
+				if (mode != AT_GPIO_MODE_DIN) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				const char *ival = param_iter + 4;
+				size_t ilen = tok_len - 4;
+				if (ilen == 2 && strncasecmp_local(ival, "hi", 2) == 0) {
+					int_flags = GPIO_INT_EDGE_RISING;
+					int_set = true;
+				} else if (ilen == 2 && strncasecmp_local(ival, "lo", 2) == 0) {
+					int_flags = GPIO_INT_EDGE_FALLING;
+					int_set = true;
+				} else if (ilen == 4 && strncasecmp_local(ival, "both", 4) == 0) {
+					int_flags = GPIO_INT_EDGE_BOTH;
+					int_set = true;
+				} else if (ilen == 3 && strncasecmp_local(ival, "off", 3) == 0) {
+					int_flags = GPIO_INT_DISABLE;
+					int_set = true;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -1135,11 +1238,22 @@ static void at_process_command(const char *cmd)
 			err = gpio_pin_configure(gpio_dev, pin, GPIO_INPUT | pull_cfg);
 			cfg->mode = mode;
 			cfg->gpio_dev = gpio_dev;
+			if (err == 0 && int_set) {
+				if (int_flags != GPIO_INT_DISABLE) {
+					err = gpio_cfg_enable_interrupt(cfg, int_flags);
+				} else {
+					gpio_cfg_disable_interrupt(cfg);
+				}
+			} else if (err == 0 && !int_set) {
+				/* If not specified, leave as-is (default disabled unless previously enabled) */
+				gpio_cfg_disable_interrupt(cfg);
+			}
 		} else if (mode == AT_GPIO_MODE_DOUT) {
 			err = gpio_pin_configure(gpio_dev, pin, GPIO_OUTPUT_LOW);
 			cfg->mode = mode;
 			cfg->gpio_dev = gpio_dev;
 			cfg->last_level = 0;
+			gpio_cfg_disable_interrupt(cfg);
 		} else if (mode == AT_GPIO_MODE_PWM || mode == AT_GPIO_MODE_AIN) {
 			/* Not implemented on this platform */
 			at_uart_send_line("ERROR");
