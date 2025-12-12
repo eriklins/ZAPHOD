@@ -83,6 +83,8 @@ void at_ble_apply_gattsrd_event_setting(void);
 void at_ble_apply_vsp_periph_setting(void);
 /* Apply gpio_conn setting from ATS configuration */
 void at_ble_apply_gpio_conn_setting(void);
+/* Apply vsp_autoconnect setting from ATS configuration */
+void at_ble_apply_vsp_autoconnect(void);
 uint8_t at_get_supported_phys(void);
 int at_ble_bond_delete(const uint8_t *mac_addr);
 int at_ble_bond_delete_all(void);

@@ -329,6 +329,26 @@ struct vsp_peripheral_ctx {
 
 static struct vsp_peripheral_ctx vsp_periph;
 
+/* VSP autoconnect state */
+struct vsp_autoconnect_state {
+	bool active;              /* Is autoconnect active? */
+	uint8_t target_mac[6];   /* Target MAC address */
+	uint8_t addr_type;        /* Address type (BT_ADDR_LE_PUBLIC or BT_ADDR_LE_RANDOM) */
+	uint32_t timeout_sec;     /* Timeout in seconds */
+	struct k_work_delayable timeout_work;  /* Timeout handler */
+	bool scanning;            /* Are we currently scanning? */
+};
+
+static struct vsp_autoconnect_state vsp_autoconnect = {
+	.active = false,
+	.scanning = false,
+	.addr_type = BT_ADDR_LE_RANDOM,
+	.timeout_sec = 30,
+};
+
+/* Work item to defer autoconnect scan start until after initialization */
+static struct k_work_delayable vsp_autoconnect_start_work;
+
 /* GPIO connection indicator configuration */
 /* Declare all possible GPIO controllers at compile time */
 #if DT_NODE_EXISTS(DT_NODELABEL(gpio0))
@@ -686,6 +706,32 @@ static void scan_recv_cb(const struct bt_le_scan_recv_info *info,
 	if (mac_filter_enabled) {
 		if (memcmp(info->addr->a.val, mac_filter_addr.val, 6) != 0) {
 			return;
+		}
+	}
+
+	/* Check for VSP autoconnect match */
+	if (vsp_autoconnect.active && vsp_autoconnect.scanning) {
+		/* Check if MAC and address type match */
+		if (memcmp(info->addr->a.val, vsp_autoconnect.target_mac, 6) == 0 &&
+		    info->addr->type == vsp_autoconnect.addr_type) {
+			/* Match found! Stop scanning and connect */
+			vsp_autoconnect.scanning = false;
+			k_work_cancel_delayable(&vsp_autoconnect.timeout_work);
+			at_ble_scan_stop();
+
+			/* Connect using VSP connection function (auto-requests MTU, enters VSP mode) */
+			at_ble_connect_vsp(vsp_autoconnect.target_mac, BT_GAP_LE_PHY_1M, vsp_autoconnect.addr_type);
+
+			/* Clear autoconnect state (connection callback will handle VSP setup) */
+			vsp_autoconnect.active = false;
+			memset(vsp_autoconnect.target_mac, 0, sizeof(vsp_autoconnect.target_mac));
+
+			/* Send event */
+			at_uart_send_line("VSP_AUTOCONNECT_FOUND");
+			return; /* Don't process as normal scan result */
+		} else {
+			/* Autoconnect is active but this is not the target - suppress scan output */
+			return; /* Skip processing this scan result */
 		}
 	}
 
@@ -1127,6 +1173,100 @@ static int parse_adv_autostart(const char *value, char *adv_type_str, size_t adv
 	return 0;
 }
 
+/* Parse vsp_autoconnect setting value */
+static int parse_vsp_autoconnect(const char *value, uint8_t *mac_out, uint8_t *addr_type_out, uint32_t *timeout_sec_out)
+{
+	if (value == NULL || mac_out == NULL || addr_type_out == NULL || timeout_sec_out == NULL) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(value, "n") == 0) {
+		return -ENODATA; /* Special return code to indicate disabled */
+	}
+
+	/* Must start with 12-digit hex MAC address */
+	if (strlen(value) < 12) {
+		return -EINVAL;
+	}
+
+	/* Parse MAC address (first 12 characters) */
+	for (int i = 0; i < 6; i++) {
+		char hex_str[3] = {value[i * 2], value[i * 2 + 1], '\0'};
+		char *endptr;
+		unsigned long byte_val = strtoul(hex_str, &endptr, 16);
+		if (*endptr != '\0' || byte_val > 255) {
+			return -EINVAL;
+		}
+		mac_out[5 - i] = (uint8_t)byte_val; /* Reverse byte order for BLE */
+	}
+
+	/* Default values */
+	*addr_type_out = BT_ADDR_LE_RANDOM; /* Default: random address */
+	*timeout_sec_out = 30; /* Default: 30 seconds */
+
+	/* Parse optional parameters if present */
+	if (value[12] != '\0') {
+		if (value[12] != ',') {
+			return -EINVAL;
+		}
+
+		const char *param_str = value + 13; /* Skip comma */
+		while (*param_str != '\0') {
+			/* Skip spaces and commas */
+			while (*param_str == ',' || *param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+
+			/* Parse timeout= parameter */
+			if (strncasecmp(param_str, "timeout=", 8) == 0) {
+				param_str += 8;
+				char *endptr;
+				unsigned long timeout = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || (*endptr != '\0' && *endptr != ',' && !isspace((unsigned char)*endptr))) {
+					return -EINVAL;
+				}
+				if (timeout == 0 || timeout > 655) {
+					return -EINVAL;
+				}
+				*timeout_sec_out = (uint32_t)timeout;
+				param_str = endptr;
+			}
+			/* Parse type= parameter */
+			else if (strncasecmp(param_str, "type=", 5) == 0) {
+				param_str += 5;
+				char *endptr;
+				unsigned long type = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || (*endptr != '\0' && *endptr != ',' && !isspace((unsigned char)*endptr))) {
+					return -EINVAL;
+				}
+				if (type != BT_ADDR_LE_PUBLIC && type != BT_ADDR_LE_RANDOM) {
+					return -EINVAL;
+				}
+				*addr_type_out = (uint8_t)type;
+				param_str = endptr;
+			} else {
+				return -EINVAL;
+			}
+
+			/* Skip to next parameter */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == ',') {
+				param_str++;
+			} else if (*param_str != '\0') {
+				return -EINVAL;
+			}
+		}
+	}
+
+	return 0;
+}
+
 /* Apply adv_autostart setting from ATS configuration */
 static void at_ble_apply_adv_autostart(void)
 {
@@ -1171,6 +1311,121 @@ static void at_ble_apply_adv_autostart(void)
 	}
 
 	/* Autostart succeeded */
+}
+
+/* Deferred autoconnect scan start handler */
+static void vsp_autoconnect_start_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	if (!vsp_autoconnect.active || vsp_autoconnect.scanning) {
+		/* Already started or disabled */
+		return;
+	}
+
+	/* Stop any existing scan */
+	if (scanning_active) {
+		at_ble_scan_stop();
+	}
+
+	/* Set scan PHY for autoconnect (1M PHY) */
+	uint8_t saved_scan_phy = scan_phy;
+	scan_phy = BT_GAP_LE_PHY_1M;
+
+	/* Start scanning (indefinite timeout - we'll handle timeout ourselves) */
+	int ret = at_ble_scan_start(0);
+	if (ret < 0) {
+		/* Restore scan_phy on failure */
+		scan_phy = saved_scan_phy;
+		/* Failed to start scanning - log and disable */
+		printk("Failed to start scanning for VSP autoconnect (%d)\n", ret);
+		vsp_autoconnect.active = false;
+		vsp_autoconnect.scanning = false;
+		return;
+	}
+
+	vsp_autoconnect.scanning = true;
+
+	/* Schedule timeout */
+	k_work_cancel_delayable(&vsp_autoconnect.timeout_work);
+	k_work_schedule(&vsp_autoconnect.timeout_work, K_SECONDS(vsp_autoconnect.timeout_sec));
+}
+
+/* VSP autoconnect timeout handler */
+static void vsp_autoconnect_timeout_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Stop scanning if active */
+	if (vsp_autoconnect.scanning && scanning_active) {
+		at_ble_scan_stop();
+	}
+
+	/* Clear autoconnect state */
+	vsp_autoconnect.active = false;
+	vsp_autoconnect.scanning = false;
+	memset(vsp_autoconnect.target_mac, 0, sizeof(vsp_autoconnect.target_mac));
+
+	/* Send timeout event */
+	at_uart_send_line("VSP_AUTOCONNECT_TIMEOUT");
+}
+
+/* Apply vsp_autoconnect setting from ATS configuration */
+void at_ble_apply_vsp_autoconnect(void)
+{
+	char vsp_autoconnect_str[64];
+	int ret = at_settings_get_string("vsp_autoconnect", vsp_autoconnect_str, sizeof(vsp_autoconnect_str));
+
+	if (ret < 0) {
+		/* Setting not found or error - disable autoconnect */
+		vsp_autoconnect.active = false;
+		vsp_autoconnect.scanning = false;
+		return;
+	}
+
+	/* Parse the value */
+	uint8_t mac[6];
+	uint8_t addr_type;
+	uint32_t timeout_sec;
+	ret = parse_vsp_autoconnect(vsp_autoconnect_str, mac, &addr_type, &timeout_sec);
+
+	if (ret == -ENODATA) {
+		/* Disabled - stop any active autoconnect */
+		if (vsp_autoconnect.scanning && scanning_active) {
+			at_ble_scan_stop();
+		}
+		vsp_autoconnect.active = false;
+		vsp_autoconnect.scanning = false;
+		memset(vsp_autoconnect.target_mac, 0, sizeof(vsp_autoconnect.target_mac));
+		return;
+	}
+
+	if (ret < 0) {
+		/* Invalid format - log and disable */
+		printk("Invalid vsp_autoconnect format, disabling autoconnect\n");
+		vsp_autoconnect.active = false;
+		vsp_autoconnect.scanning = false;
+		return;
+	}
+
+	/* Store autoconnect parameters */
+	vsp_autoconnect.active = true;
+	memcpy(vsp_autoconnect.target_mac, mac, 6);
+	vsp_autoconnect.addr_type = addr_type;
+	vsp_autoconnect.timeout_sec = timeout_sec;
+	vsp_autoconnect.scanning = false; /* Will be set to true when scan actually starts */
+
+	/* Stop any existing scan */
+	if (scanning_active) {
+		at_ble_scan_stop();
+	}
+
+	/* Cancel any pending deferred start */
+	k_work_cancel_delayable(&vsp_autoconnect_start_work);
+
+	/* Defer scan start to ensure system is fully initialized */
+	/* Use a small delay (500ms) to allow initialization to complete */
+	k_work_schedule(&vsp_autoconnect_start_work, K_MSEC(500));
 }
 
 /* Check if a security level is compatible with current iocap setting */
@@ -1237,7 +1492,13 @@ int at_ble_init(void)
 	/* Apply VSP peripheral setting (register service if enabled) */
 	at_ble_apply_vsp_periph_setting();
 
+	/* Initialize work items (must be done before applying autoconnect which schedules work) */
 	k_work_init_delayable(&scan_timeout_work, scan_timeout_handler);
+	k_work_init_delayable(&vsp_autoconnect.timeout_work, vsp_autoconnect_timeout_handler);
+	k_work_init_delayable(&vsp_autoconnect_start_work, vsp_autoconnect_start_handler);
+
+	/* Apply VSP autoconnect setting */
+	at_ble_apply_vsp_autoconnect();
 	k_work_init(&scan_result_work, process_scan_result_work);
 	k_work_init(&gatt_read_result_work, process_gatt_read_result_work);
 	k_work_init(&gatt_write_result_work, process_gatt_write_result_work);

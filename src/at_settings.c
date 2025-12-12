@@ -47,6 +47,9 @@
 #define AT_SETTINGS_MAX_VSP_UUID_LEN 33  /* 32 hex chars + null terminator */
 /* VSP RX props default */
 #define AT_SETTINGS_DEFAULT_VSP_RX_PROPS "wrr"
+/* VSP autoconnect default */
+#define AT_SETTINGS_DEFAULT_VSP_AUTOCONNECT "n"
+#define AT_SETTINGS_MAX_VSP_AUTOCONNECT_LEN 64  /* e.g., "001122334455,timeout=30,type=1" */
 /* Advertisement autostart default */
 #define AT_SETTINGS_DEFAULT_ADV_AUTOSTART "n"
 #define AT_SETTINGS_MAX_ADV_AUTOSTART_LEN 32  /* e.g., "ADV_NONCONN_IND|10240" */
@@ -242,6 +245,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "gattsrd_event",
 		.default_value = "n",
 		.max_len = 2, /* "y" or "n" + null terminator */
+	},
+	{
+		.name = "vsp_autoconnect",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_AUTOCONNECT,
+		.max_len = AT_SETTINGS_MAX_VSP_AUTOCONNECT_LEN,
 	},
 	{
 		.name = "gpio_conn",
@@ -653,6 +661,86 @@ static int validate_vsp_mode_value(const char *value)
 	return validate_bondable_value(value);
 }
 
+/* Validate vsp_autoconnect value - accepts "n" or "<mac>[,timeout=<sec>][,type=<0|1>]" */
+static int validate_vsp_autoconnect_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled ("n" or "N") */
+	if (strcasecmp(value, "n") == 0) {
+		return 0;
+	}
+
+	/* Must start with 12-digit hex MAC address */
+	if (strlen(value) < 12) {
+		return -EINVAL;
+	}
+
+	/* Validate MAC address (first 12 characters must be hex) */
+	for (int i = 0; i < 12; i++) {
+		char c = value[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) {
+			return -EINVAL;
+		}
+	}
+
+	/* If there are more characters, parse optional parameters */
+	if (value[12] != '\0') {
+		if (value[12] != ',') {
+			return -EINVAL;
+		}
+
+		const char *param_str = value + 13; /* Skip comma */
+		while (*param_str != '\0') {
+			/* Skip spaces and commas */
+			while (*param_str == ',' || *param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+
+			/* Parse timeout= parameter */
+			if (strncasecmp(param_str, "timeout=", 8) == 0) {
+				param_str += 8;
+				char *endptr;
+				unsigned long timeout = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || *endptr == '\0' || timeout == 0 || timeout > 655) {
+					return -EINVAL;
+				}
+				param_str = endptr;
+			}
+			/* Parse type= parameter */
+			else if (strncasecmp(param_str, "type=", 5) == 0) {
+				param_str += 5;
+				char *endptr;
+				unsigned long type = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || *endptr == '\0' ||
+				    (type != BT_ADDR_LE_PUBLIC && type != BT_ADDR_LE_RANDOM)) {
+					return -EINVAL;
+				}
+				param_str = endptr;
+			} else {
+				return -EINVAL;
+			}
+
+			/* Skip to next parameter */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == ',') {
+				param_str++;
+			} else if (*param_str != '\0') {
+				return -EINVAL;
+			}
+		}
+	}
+
+	return 0;
+}
+
 /* Validate vsp_tx_props value - accepts rd, not, ind (any order, no dupes) */
 static int validate_vsp_tx_props_value(const char *value)
 {
@@ -903,6 +991,11 @@ int at_settings_set_string(const char *name, const char *value)
 		if (err < 0) {
 			return err;
 		}
+	} else if (strcmp(name, "vsp_autoconnect") == 0) {
+		err = validate_vsp_autoconnect_value(value);
+		if (err < 0) {
+			return err;
+		}
 	} else if (strcmp(name, "default_phy") == 0) {
 		if (value == NULL || strlen(value) == 0 || strlen(value) >= 32) {
 			return -EINVAL;
@@ -1054,6 +1147,15 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "wrc|wrr", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "vsp_autoconnect") == 0) {
+		if (buffer_size < 80) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "n|N|<mac>[,timeout=<sec>][,type=<0|1>] (e.g., 001122334455,timeout=30,type=1)", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

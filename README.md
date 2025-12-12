@@ -75,8 +75,10 @@ Set or query persistent configuration values (ATS).
   - Resets all settings to their default values and saves them to non-volatile storage
   - Returns `OK` on success
   - Example: `AT S restore` restores all settings to defaults
-- **Configuration Parameters:**
-  - **BLE Connection Parameters:**
+
+##### Configuration Parameters
+
+- **BLE Connection Parameters:**
   - `scan_interval` - BLE scan interval (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
   - `scan_window` - BLE scan window (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be <= scan_interval)
   - `scan_interval_coded` - BLE scan interval for coded PHY (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
@@ -87,7 +89,7 @@ Set or query persistent configuration values (ATS).
   - `sup_timeout` - BLE connection supervision timeout (in units of 10ms, default: 400 = 4000ms, range: 10-3200)
   - `conn_int_min` - BLE connection interval minimum (in units of 1.25ms, default: 24 = 30ms, range: 6-3200, must be <= conn_int_max)
   - `conn_int_max` - BLE connection interval maximum (in units of 1.25ms, default: 40 = 50ms, range: 6-3200, must be >= conn_int_min)
-  - **BLE Pairing/Bonding Parameters:**
+- **BLE Pairing/Bonding Parameters:**
   - `iocap` - BLE I/O capability for pairing (string setting, default: `justworks`, values: `justworks`, `passkey_entry`, `passkey_display`, `passkey_compare`, `out-of-band`, multiple values can be separated by `|`)
      - `justworks` - No input/output capability (Just Works pairing)
      - `passkey_entry` - Keyboard-only capability (enter passkey on this device)
@@ -104,7 +106,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS bondable=?` returns the current bondable setting
      - Example: `ATS bondable=n` disables bonding
      - Example: `ATS bondable=y` enables bonding
-  - **BLE Advertising Parameters:**
+- **BLE Advertising Parameters:**
   - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
      - `n` or `N` - Disable autostart (default)
      - `<adv_type>|<adv_int>` - Enable autostart with specified advertising type and interval
@@ -118,7 +120,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS adv_autostart=?` returns the current autostart setting
      - Example: `ATS adv_autostart=n` disables autostart
      - Example: `ATS adv_autostart=ADV_IND|250` enables autostart with connectable undirected advertising at 250ms interval
-  - **BLE GATT Server Parameters:**
+- **BLE GATT Server Parameters:**
   - `gattsrd_event` - Enable/disable GATTSRD (GATT Server Read) events (string setting, default: `n`, values: `y|Y|n|N`)
      - `y` or `Y` - Enable GATTSRD events (sent when a GATT client reads a characteristic or descriptor)
      - `n` or `N` - Disable GATTSRD events (default)
@@ -126,7 +128,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gattsrd_event=?` returns the current setting
      - Example: `ATS gattsrd_event=y` enables GATTSRD events
      - Example: `ATS gattsrd_event=n` disables GATTSRD events
-  - **VSP Mode Parameters:**
+- **VSP Mode Parameters:**
   - `vsp_svc_uuid` - VSP (Virtual Serial Port) service UUID (string setting, default: Laird/Ezurio VSP Service `569a1101b87f490c92cb11ba5ea5167c`, format: 32 hex characters for 128-bit UUID)
      - Example: `ATS vsp_svc_uuid=?` returns the current VSP service UUID
      - Example: `ATS vsp_svc_uuid=569a1101b87f490c92cb11ba5ea5167c` sets the VSP service UUID
@@ -138,7 +140,7 @@ Set or query persistent configuration values (ATS).
      - This characteristic should support write with response or write without response
      - Example: `ATS vsp_rx_uuid=?` returns the current VSP RX UUID
      - Example: `ATS vsp_rx_uuid=569a2001b87f490c92cb11ba5ea5167c` sets the VSP RX UUID
-- `vsp_wr_mode` - VSP write mode preference on the GATT client when RX characteristic on the GATT server supports both write types (string setting, default: `command`, values: `command|response`)
+  - `vsp_wr_mode` - VSP write mode preference on the GATT client when RX characteristic on the GATT server supports both write types (string setting, default: `command`, values: `command|response`)
      - `command` - Use write without response (faster, lower latency, default)
      - `response` - Use write with response (more reliable, with acknowledgment)
      - This setting only applies when the RX characteristic on the server supports both write with response and write without response
@@ -164,7 +166,18 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS vsp_rx_props=?` returns `wrc|wrr`
      - Example: `ATS vsp_rx_props=wrr` sets RX to write-without-response only
      - Example: `ATS vsp_rx_props=wrc|wrr` enables both write types
-  - **GPIO Parameters:**
+  - `vsp_autoconnect` - Automatically scan and connect to a VSP server on boot (string setting, default: `n`, values: `n|N|<mac>[,timeout=<sec>][,type=<0|1>]`)
+     - `n` or `N` - Disabled (default)
+     - `<mac>` - 12-digit hex MAC address of the target VSP server (e.g., `001122334455`)
+     - `timeout=<sec>` - Optional timeout in seconds (1-655, default: 30). If the target is not found within this time, scanning stops and a timeout event is sent.
+     - `type=<0|1>` - Optional address type: `0` for public address, `1` for random address (default: `1`)
+     - When enabled, the device automatically starts scanning on boot. When the target MAC is found, it connects and enters VSP mode (equivalent to `AT+VSPCON`).
+     - If the target is already connected, autoconnect does not start scanning.
+     - Example: `ATS vsp_autoconnect=?` returns `n|N|<mac>[,timeout=<sec>][,type=<0|1>]`
+     - Example: `ATS vsp_autoconnect=n` disables autoconnect
+     - Example: `ATS vsp_autoconnect=001122334455` enables autoconnect with default timeout (30s) and random address type
+     - Example: `ATS vsp_autoconnect=001122334455,timeout=60,type=0` enables autoconnect with 60-second timeout and public address type
+- **GPIO Parameters:**
   - `gpio_conn` - Drive a GPIO based on connection activity (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
      - `none` - Disabled (no GPIO driven, default)
      - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high while at least one BLE connection is active (central or peripheral role), drive low when no connections are active
@@ -174,7 +187,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_conn=1.14|hi` drives GPIO controller 1, pin 14 high when any BLE connection exists, low otherwise
      - Example: `ATS gpio_conn=9.0|lo` drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
-  - **UART Parameters:**
+- **UART Parameters:**
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
 
 ### BLE Central Role Commands
@@ -373,6 +386,7 @@ Discover services/characteristics on peers and perform read/write/subscribe oper
 Control the UART-over-BLE virtual serial service behavior in central role.
 
 - `AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral and activate VSP (Virtual Serial Port) mode
+  - Note: To automatically scan and connect to a VSP server on boot, use `ATS vsp_autoconnect=<mac>[,timeout=<sec>][,type=<0|1>]` instead
   - `mac=<addr>` - MAC address of the peripheral to connect to (12-digit hex, e.g., `00112233445566`, mandatory)
   - `phy=1mphy|lecoded` - Select PHY for connection (optional, default: `1mphy` if not specified)
     - `1mphy` - Use 1M PHY (1 Mbps data rate)
@@ -744,6 +758,8 @@ Indications of VSP mode changes and data-path activity.
 - `VSP_TX_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP TX characteristic UUID is not found in the VSP service
 - `VSP_RX_NOT_FOUND id=<slot>,expected_uuid=<uuid>` - Sent when VSP RX characteristic UUID is not found in the VSP service
 - `VSP_MODE_ERROR id=<slot>,err=<error>` - Sent when VSP mode activation fails (e.g., `tx_char_no_notify`, `subscribe_failed`)
+- `VSP_AUTOCONNECT_FOUND` - Sent when the target MAC address is found during autoconnect scanning (before connection is initiated)
+- `VSP_AUTOCONNECT_TIMEOUT` - Sent when autoconnect timeout expires without finding the target MAC address
 
 #### GPIO Pin Events
 Interrupts based on GPIO pin change.
