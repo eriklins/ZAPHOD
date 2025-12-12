@@ -45,6 +45,8 @@
 #define AT_SETTINGS_DEFAULT_VSP_RX_UUID "569a2001b87f490c92cb11ba5ea5167c"
 #define AT_SETTINGS_DEFAULT_VSP_WR_MODE "command"
 #define AT_SETTINGS_MAX_VSP_UUID_LEN 33  /* 32 hex chars + null terminator */
+/* VSP RX props default */
+#define AT_SETTINGS_DEFAULT_VSP_RX_PROPS "wrr"
 /* Advertisement autostart default */
 #define AT_SETTINGS_DEFAULT_ADV_AUTOSTART "n"
 #define AT_SETTINGS_MAX_ADV_AUTOSTART_LEN 32  /* e.g., "ADV_NONCONN_IND|10240" */
@@ -210,6 +212,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "vsp_wr_mode",
 		.default_value = AT_SETTINGS_DEFAULT_VSP_WR_MODE,
 		.max_len = 9, /* "response" + null terminator */
+	},
+	{
+		.name = "vsp_rx_props",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_RX_PROPS,
+		.max_len = 8, /* "wrc|wrr" */
 	},
 	{
 		.name = "vsp_mode",
@@ -885,6 +892,12 @@ int at_settings_set_string(const char *name, const char *value)
 		if (err < 0) {
 			return err;
 		}
+	} else if (strcmp(name, "vsp_rx_props") == 0) {
+		/* Validate vsp_rx_props: must be "wrc", "wrr", or "wrc|wrr" */
+		if (strcmp(value, "wrc") != 0 && strcmp(value, "wrr") != 0 &&
+		    strcmp(value, "wrc|wrr") != 0) {
+			return -EINVAL;
+		}
 	} else if (strcmp(name, "adv_autostart") == 0) {
 		err = validate_adv_autostart_value(value);
 		if (err < 0) {
@@ -1032,6 +1045,15 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "command|response", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "vsp_rx_props") == 0) {
+		if (buffer_size < 12) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "wrc|wrr", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

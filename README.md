@@ -138,10 +138,10 @@ Set or query persistent configuration values (ATS).
      - This characteristic should support write with response or write without response
      - Example: `ATS vsp_rx_uuid=?` returns the current VSP RX UUID
      - Example: `ATS vsp_rx_uuid=569a2001b87f490c92cb11ba5ea5167c` sets the VSP RX UUID
-  - `vsp_wr_mode` - VSP write mode preference when RX characteristic supports both write types (string setting, default: `command`, values: `command|response`)
+- `vsp_wr_mode` - VSP write mode preference on the GATT client when RX characteristic on the GATT server supports both write types (string setting, default: `command`, values: `command|response`)
      - `command` - Use write without response (faster, lower latency, default)
      - `response` - Use write with response (more reliable, with acknowledgment)
-     - This setting only applies when the RX characteristic supports both write with response and write without response
+     - This setting only applies when the RX characteristic on the server supports both write with response and write without response
      - If the characteristic only supports one type, that type is used regardless of this setting
      - Note: in `command` (write-without-response) mode, writes are fire-and-forget; on transient link/buffer errors, data may be dropped. Use `response` mode when reliability is required.
      - Example: `ATS vsp_wr_mode=?` returns the current VSP write mode (`command` or `response`)
@@ -157,6 +157,13 @@ Set or query persistent configuration values (ATS).
      - `ind` - Enable indications on TX characteristic
      - Combinations allowed, e.g., `rd|not|ind`, `rd|ind`, `not`, etc.
      - Example: `ATS vsp_tx_props=rd|not|ind`
+  - `vsp_rx_props` - RX characteristic properties for peripheral VSP (string setting, default: `wrr`, values: `wrc|wrr` in any combination)
+     - `wrc` - Enable write with response
+     - `wrr` - Enable write without response
+     - Combinations allowed: `wrc` (write with response only), `wrr` (write without response only), or `wrc|wrr` (both, client chooses via `vsp_wr_mode`)
+     - Example: `ATS vsp_rx_props=?` returns `wrc|wrr`
+     - Example: `ATS vsp_rx_props=wrr` sets RX to write-without-response only
+     - Example: `ATS vsp_rx_props=wrc|wrr` enables both write types
   - **GPIO Parameters:**
   - `gpio_conn` - Drive a GPIO based on connection activity (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
      - `none` - Disabled (no GPIO driven, default)

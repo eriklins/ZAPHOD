@@ -2341,17 +2341,27 @@ static int vsp_periph_build_and_register(void)
 		return ret;
 	}
 
-	/* Determine RX properties from vsp_wr_mode */
-	char wr_mode[10];
-	bool rx_write = true;
+	/* Determine RX properties from vsp_rx_props */
+	char rx_props[16];
+	bool rx_write = false;
 	bool rx_wwr = false;
-	ret = at_settings_get_string("vsp_wr_mode", wr_mode, sizeof(wr_mode));
-	if (ret == 0 && strcmp(wr_mode, "command") == 0) {
-		rx_write = false;
-		rx_wwr = true;
-	} else {
+	ret = at_settings_get_string("vsp_rx_props", rx_props, sizeof(rx_props));
+	if (ret != 0) {
+		strcpy(rx_props, "wrr");
+	}
+	if (strcmp(rx_props, "wrc") == 0) {
 		rx_write = true;
 		rx_wwr = false;
+	} else if (strcmp(rx_props, "wrr") == 0) {
+		rx_write = false;
+		rx_wwr = true;
+	} else if (strcmp(rx_props, "wrc|wrr") == 0) {
+		rx_write = true;
+		rx_wwr = true;
+	} else {
+		/* Fallback to default */
+		rx_write = false;
+		rx_wwr = true;
 	}
 
 	/* Allocate service and characteristics */
