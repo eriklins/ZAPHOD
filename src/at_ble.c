@@ -426,9 +426,11 @@ static uint8_t last_adv_phy = BT_GAP_LE_PHY_1M;
 
 /* Extended advertising handle (used for coded PHY) */
 static struct bt_le_ext_adv *ext_adv = NULL;
+#if defined(CONFIG_BT_EXT_ADV) && defined(CONFIG_BT_CTLR_ADV_EXT)
 static char last_eadv_type[16] = "";
 static uint32_t last_eadv_interval_ms = 0;
 static uint8_t last_eadv_phy = BT_GAP_LE_PHY_1M;
+#endif
 
 /* Extract device name from advertisement data */
 static const char *extract_device_name(const struct bt_data *ad, size_t ad_len)
@@ -5490,7 +5492,7 @@ int at_ble_eadv_stop(void)
 
 int at_ble_eadv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t phy)
 {
-#if !(defined(CONFIG_BT_CTLR_PHY_CODED) && defined(CONFIG_BT_EXT_ADV) && defined(CONFIG_BT_CTLR_ADV_EXT))
+#if !(defined(CONFIG_BT_EXT_ADV) && defined(CONFIG_BT_CTLR_ADV_EXT))
 	ARG_UNUSED(adv_type_str);
 	ARG_UNUSED(interval_ms);
 	ARG_UNUSED(phy);

@@ -29,11 +29,13 @@ Modes at a glance
 ## AT Commands
 
 ### Basic Commands
+Core AT control and settings commands for general device management.
 
 - `AT` - Test command, returns `OK`
 - `AT Z` or `ATZ` - Software reset of the module
 
 #### Get System Information
+Query runtime/device info and supported capabilities.
 
 - `AT I ?` or `ATI ?` - List all available info keys (comma-separated)
 - `AT I <name>` or `ATI<name>` - Get information/configuration (parameter required, case-insensitive; use `?` to list keys)
@@ -50,6 +52,7 @@ Modes at a glance
      - `max_mtu` - Returns maximum MTU size that will be requested during MTU exchange (in bytes)
 
 #### Set Configration Parameters
+Set or query persistent configuration values (ATS).
 
 - `AT S <name>=<value>` or `ATS <name>=<value>` - Set configuration parameter (non-volatile storage)
   - `<name>` - Configuration parameter name (lowercase, e.g., `scan_interval`, `scan_window`)
@@ -159,8 +162,10 @@ Modes at a glance
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
 
 ### BLE Central Role Commands
+Commands for the central role, where ZAPHOD initiates discovery and connections to other peripherals.
 
 #### Scan Commands
+Scanning listens for nearby advertisement packets to discover devices; filters let you restrict what is reported.
 
 - `AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]` - Start BLE scanning for advertisements
   - `t=<n>` - Timeout in seconds (optional, default: 0 = scan indefinitely if not specified)
@@ -189,6 +194,7 @@ Modes at a glance
   - Returns `OK` on success
 
 #### Connect Commands
+Establish and tear down connections to discovered peripherals.
 
 - `AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral (multiple simultaneous connections supported up to `CONFIG_BT_MAX_CONN`)
   - `mac=<addr>` - MAC address of the peripheral to connect to (12-digit hex, e.g., `00112233445566`, mandatory)
@@ -207,6 +213,7 @@ Modes at a glance
   - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
 
 #### Connection Parameter Commands
+Request updates to connection MTU/PHY and inspect current link parameters.
 
 - `AT+REQMTU id=<slot>` - Request MTU exchange for an active BLE connection
   - `id=<slot>` - Connection slot index (mandatory)
@@ -221,6 +228,7 @@ Modes at a glance
   - Default: `1mphy|2mphy|lecoded` (no preference)
 
 #### Pairing Commands
+Initiate or respond to security pairing procedures.
 
 - `AT+PAIR id=<slot>[,level=2|3|4]` - Initiate BLE pairing
   - `id=<slot>` - Connection slot index (mandatory)
@@ -247,6 +255,7 @@ Modes at a glance
   - Example: `AT+PAIRRESP id=0,00112233445566778899AABBCCDDEEFF` - Provide OOB data for out-of-band pairing
 
 #### Bonding Commands
+Manage bonded devices (list, check, and remove bonds).
 
 - `AT+BONDTEST mac=<addr>` - Test if bonding information exists for a given MAC address
   - `mac=<addr>` - MAC address to test (12-digit hex, e.g., `00112233445566`, mandatory)
@@ -277,6 +286,7 @@ Modes at a glance
 **Bond Database Management:** When the bond database reaches its maximum capacity (`CONFIG_BT_MAX_PAIRED`), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use `AT+BONDDEL` to remove unwanted bonds before the database fills up, or increase `CONFIG_BT_MAX_PAIRED` if more capacity is needed.
 
 #### GATT Client Commands
+Discover services/characteristics on peers and perform read/write/subscribe operations.
 
 - `AT+GATTQUERY id=<slot>` - Discover and print the peer's GATT table on the specified connection slot
   - `id=<slot>` - Connection slot index to query (mandatory)
@@ -344,6 +354,7 @@ Modes at a glance
   - When the controller confirms removal, a `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` event is emitted
 
 #### Virtual Serial Port (VSP) Commands
+Control the UART-over-BLE virtual serial service behavior in central role.
 
 - `AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral and activate VSP (Virtual Serial Port) mode
   - `mac=<addr>` - MAC address of the peripheral to connect to (12-digit hex, e.g., `00112233445566`, mandatory)
@@ -378,8 +389,10 @@ Modes at a glance
   - Example: `AT+VSPCON mac=00112233445566` connects and activates VSP mode if all required characteristics are found
 
 ### BLE Peripheral Role Commands
+Commands for acting as a peripheral: compose advertising data, host services, and manage server-side behavior.
 
 #### Advertising Commands
+Build, save, load, and start/stop legacy (1M) advertising with optional scan response data.
 
 **Note on Flags AD Element**: The underlying BLE stack does **not** automatically add the Flags AD element (0x01) to advertisement data. If you need the Flags element (recommended for connectable advertising types like `ADV_IND` and `ADV_DIRECT_IND`), you must explicitly add it using `AT+ADVADD`. The Flags element indicates device discoverability and capabilities. For example, `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags indicating general discoverable mode with no BR/EDR support. This is especially important for compatibility with Android devices and other platforms that expect the Flags element in connectable advertisements.
 
@@ -504,6 +517,7 @@ Modes at a glance
   - Example: `AT+ADVDEL rpt=scn` deletes only saved scan response data
 
 ### Extended Advertising Commands
+Dedicated commands for extended advertising sets (coded/1M) without scan response support.
 
 - `AT+EADVCLR` - Clear extended advertisement data
 - `AT+EADVADD ad=0x<hex>,data=<hex|"ascii">` - Add an AD element (no scan response supported in connectable ext adv)
@@ -546,6 +560,7 @@ Modes at a glance
   - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
 
 #### GATT Server Commands
+Compose and register services/characteristics/descriptors hosted by ZAPHOD, and update values/CCCs.
 
 - `AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]` - Add a service, characteristic, or descriptor to the GATT server composition
   - **Two-phase approach**: Services are first composed in memory, then registered with `AT+GATTSREG`
@@ -610,6 +625,7 @@ Modes at a glance
   - Example: `AT+GATTSUPD svc=0,char=0,fmt=asc,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
 
 ### GPIO Runtime Commands (non-persistent)
+Configure and query GPIOs at runtime without touching persistent ATS settings.
 
 - `AT+GPIOCFG <ctrl>.<pin>=din|dout|ain|pwm[,pull=up|down|none][,freq=<hz>]`
   - Configure a pin on GPIO controller `<ctrl>` (e.g., `gpio1.10`).
@@ -628,8 +644,10 @@ Notes:
 
 
 ### Asynchronous Events
+Unsolicited notifications emitted by the firmware to report link, GATT, VSP, and other status changes.
 
 #### Connection Events
+Events about connection lifecycle, updates, and disconnect reasons.
 
 - `CONNECTED id=<slot>,mac=<addr>` - Sent when a connection attempt succeeds
 - `DISCONNECTED id=<slot>,reason=0x<reason>` - Sent when a connection is terminated
@@ -643,6 +661,7 @@ Notes:
 - `Could not connect to <addr> (id=<slot> err=<errorcode>)` - Sent when the controller reports a failed connection attempt
 
 #### GATT Client Events
+Notifications about remote GATT changes relevant to our client role (discoveries, reads, writes, subscriptions).
 
 - `GATT id=<slot>,status=OK,services=<count>,chars=<count>,descs=<count>` (plus the printed GATT table hierarchy and an `ENDGATT` marker) - Sent when `AT+GATTQUERY` completes successfully
 - `GATT id=<slot>,status=ERROR,err=<code>` - Sent when `AT+GATTQUERY` fails or is aborted
@@ -656,6 +675,7 @@ Notes:
 - `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` - Sent when a subscription is removed (either locally or by the peer)
 
 #### GATT Server Events
+Notifications when peers interact with our hosted attributes (reads/writes/CCCs).
 
 - `GATTSWR id=<slot>,svc=<n>,char=<n>[,desc=<n>],wr=<wrc|wrr>,data=<hex>` - Sent when a GATT client writes to a characteristic or descriptor on the GATT server
   - `id=<slot>` - Connection slot index where the write occurred
@@ -686,6 +706,7 @@ Notes:
   - Example: `GATTSN id=0,svc=0,char=0,action=unsub,type=ind` - Client unsubscribed from indications for characteristic 0 in service 0
 
 #### Pairing/Bonding Events
+Status of pairing security procedures and bond storage actions.
 
 - `PAIRING_SECURITY_CHANGED id=<slot>,mac=<addr>,level=<n>` - Sent when security level changes successfully during pairing
 - `PAIRING_SECURITY_CHANGED id=<slot>,mac=<addr>,level=<n>,err=<code>` - Sent when security level change fails during pairing
@@ -699,6 +720,7 @@ Notes:
 - `PAIRING_FAILED id=<slot>,mac=<addr>,reason=<code>` - Sent when pairing fails
 
 #### Virtual Serial Port (VSP) Events
+Indications of VSP mode changes and data-path activity.
 
 - `VSP_MODE_ACTIVE id=<slot>` - Sent when VSP mode is successfully activated after `AT+VSPCON`
 - `VSP_MODE_INACTIVE id=<slot>,reason=<reason>` - Sent when VSP mode is deactivated (reasons: `disconnected`, `unsubscribed`)
@@ -708,6 +730,7 @@ Notes:
 - `VSP_MODE_ERROR id=<slot>,err=<error>` - Sent when VSP mode activation fails (e.g., `tx_char_no_notify`, `subscribe_failed`)
 
 ### Command Format
+Syntax rules and conventions for composing AT commands and parsing responses.
 
 - Commands are terminated with `\r` (<CR> or carriage return)
 - Responses are also terminated with `\r`
@@ -918,8 +941,10 @@ Note: Commands can be entered with or without spaces after "AT":
 ## Hardware
 
 ### Tested Platforms and Boards
+Boards on which ZAPHOD has been built and exercised.
 
 #### Ezurio BL54L15 DVK
+Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
 
 - **Board**: Ezurio BL54L15 DVK (bl54l15_dvk)
 - **SoC**: Nordic nRF54L15 (Application MCU)
@@ -932,6 +957,7 @@ Note: Commands can be entered with or without spaces after "AT":
 - **Flow Control**: Disabled (3-wire UART)
 
 #### Ezurio BL652 DVK
+Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
 
 - **Board**: Ezurio BL652 DVK (bl652_dvk)
 - **SoC**: Nordic nRF52832
@@ -945,6 +971,7 @@ Note: Commands can be entered with or without spaces after "AT":
 - **Note**: Very low-RAM board (64 KB) with minimal configuration (1 connection, very conservative GATT cache). Coded PHY and 2M PHY are not supported by nRF52832 and are disabled.
 
 #### Ezurio BL653 DVK
+Nordic nRF52833-based DVK; supports coded/2M PHY.
 
 - **Board**: Ezurio BL653 DVK (bl653_dvk)
 - **SoC**: Nordic nRF52833
@@ -958,6 +985,7 @@ Note: Commands can be entered with or without spaces after "AT":
 - **Note**: Low-RAM board with reduced configuration (2 connections, smaller GATT cache)
 
 #### Ezurio BL654 DVK
+Nordic nRF52840-based DVK; supports coded/2M PHY with more resources.
 
 - **Board**: Ezurio BL654 DVK (bl654_dvk)
 - **SoC**: Nordic nRF52840
@@ -1015,12 +1043,14 @@ Key Kconfig options in `prj.conf`:
 ## Building and Flashing
 
 ### Prerequisites
+Tools and environment needed before building/flashing ZAPHOD.
 
 - Zephyr RTOS development environment
 - West tool
 - Python virtual environment (if using venv)
 
 ### Build
+Commands and options to configure and compile the firmware for supported boards.
 
 For BL54L15 DVK:
 ```bash
@@ -1051,6 +1081,7 @@ west build -p always -b bl654_dvk myprojects/ZAPHOD
 ```
 
 ### Flash
+How to program the built image onto target hardware.
 
 ```bash
 west flash
@@ -1059,12 +1090,14 @@ west flash
 ## Architecture
 
 ### Interrupt-Driven UART Reception
+Notes on UART RX design to keep AT parsing responsive under load.
 
 - UART interrupts receive incoming bytes
 - Data is buffered in a ring buffer (512 bytes)
 - Work queue is triggered when data arrives
 
 ### Work Queue Processing
+Background work offloaded from ISRs to maintain responsiveness.
 
 - Line processing runs in thread context (not ISR)
 - Complete lines are detected (terminated by `\r`)
@@ -1072,6 +1105,7 @@ west flash
 - Commands are processed asynchronously
 
 ### Callback-Based API
+Key callbacks and flow used by the application to handle BLE and UART events.
 
 - Commands trigger registered callbacks immediately
 - Main loop remains free for other tasks

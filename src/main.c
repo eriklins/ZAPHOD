@@ -32,6 +32,12 @@
 
 #define APP_NAME "ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices"
 
+/* Version information */
+#define AT_CMD_VERSION_MAJOR 0
+#define AT_CMD_VERSION_MINOR 1
+#define AT_CMD_VERSION_PATCH 4
+
+
 #define AT_CMD_BUFFER_LEN 1280
 #define AT_GPIO_MAX_CFG 16
 
@@ -108,11 +114,6 @@ static const struct device *at_gpio_controllers[10] = {
 #endif
 
 static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
-
-/* Version information */
-#define AT_CMD_VERSION_MAJOR 0
-#define AT_CMD_VERSION_MINOR 1
-#define AT_CMD_VERSION_PATCH 4
 
 /* Supported PHY information (bitfield) */
 
