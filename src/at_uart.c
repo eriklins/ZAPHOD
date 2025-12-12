@@ -290,6 +290,83 @@ int at_uart_send_bytes(const uint8_t *data, size_t len)
 	return (written == len) ? 0 : -ENOSPC;
 }
 
+int at_uart_wait_tx_idle(void)
+{
+	/* Wait until TX ring is empty and controller reports TX complete */
+	for (int i = 0; i < 200; i++) {
+		if (ring_buf_is_empty(&at_uart_tx_ring) && uart_irq_tx_complete(at_uart_dev)) {
+			return 0;
+		}
+		k_msleep(1);
+	}
+	return -EAGAIN;
+}
+
+int at_uart_set_baudrate(uint32_t baudrate)
+{
+	struct uart_config cfg;
+	int ret;
+
+	ret = uart_config_get(at_uart_dev, &cfg);
+	if (ret != 0) {
+		return ret;
+	}
+
+	if (cfg.baudrate == baudrate) {
+		return 0;
+	}
+
+	cfg.baudrate = baudrate;
+
+	/* Ensure any pending TX is flushed before changing baud */
+	at_uart_wait_tx_idle();
+
+	/* Disable IRQs during reconfigure */
+	uart_irq_rx_disable(at_uart_dev);
+	uart_irq_tx_disable(at_uart_dev);
+	uart_irq_err_disable(at_uart_dev);
+
+	/* Clear rings to avoid stale bytes at new baud */
+	ring_buf_reset(&at_uart_rx_ring);
+	ring_buf_reset(&at_uart_tx_ring);
+
+	ret = uart_configure(at_uart_dev, &cfg);
+
+	/* Re-enable RX/ERR regardless, so we don't leave UART inactive */
+	uart_irq_rx_enable(at_uart_dev);
+	uart_irq_err_enable(at_uart_dev);
+
+	if (ret != 0) {
+		return ret;
+	}
+
+	/* Verify applied baud */
+	ret = uart_config_get(at_uart_dev, &cfg);
+	if (ret != 0) {
+		return ret;
+	}
+
+	return (cfg.baudrate == baudrate) ? 0 : -EIO;
+}
+
+int at_uart_get_baudrate(uint32_t *baudrate)
+{
+	struct uart_config cfg;
+	int ret;
+
+	if (baudrate == NULL) {
+		return -EINVAL;
+	}
+
+	ret = uart_config_get(at_uart_dev, &cfg);
+	if (ret != 0) {
+		return ret;
+	}
+
+	*baudrate = cfg.baudrate;
+	return 0;
+}
+
 bool at_uart_is_vsp_mode_active(void)
 {
 	/* Forward declaration - will be implemented in at_ble.c */

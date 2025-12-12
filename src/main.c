@@ -35,7 +35,7 @@
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
 #define AT_CMD_VERSION_MINOR 1
-#define AT_CMD_VERSION_PATCH 4
+#define AT_CMD_VERSION_PATCH 5
 
 
 #define AT_CMD_BUFFER_LEN 1280
@@ -670,6 +670,44 @@ static void at_process_command(const char *cmd)
 					at_uart_send_line("ERROR");
 					return;
 				}
+				if (strcmp(name_buf, "uart_baud") == 0) {
+					/* Validate range using metadata */
+					int32_t min_val, max_val, default_val;
+					if (at_settings_get_range("uart_baud", &min_val, &max_val, &default_val) != 0) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+					if ((int32_t)value < min_val || (int32_t)value > max_val) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+
+					/* Get current baud */
+					uint32_t old_baud = 0;
+					if (at_uart_get_baudrate(&old_baud) != 0) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+
+					/* Respond at old baud */
+					at_uart_send_line("OK");
+					at_uart_wait_tx_idle();
+
+					/* Try to switch */
+					int baud_ret = at_uart_set_baudrate((uint32_t)value);
+					if (baud_ret == 0) {
+						/* Persist new baud only on success */
+						if (at_settings_set(name_buf, (int32_t)value) != 0) {
+							printk("Warning: failed to persist uart_baud %ld\n", value);
+						}
+					} else {
+						/* Revert stored setting to old baud */
+						(void)at_settings_set("uart_baud", (int32_t)old_baud);
+						printk("UART baud reconfigure failed (%d), staying at %u\n", baud_ret, (unsigned int)old_baud);
+					}
+					return;
+				}
+
 				int ret = at_settings_set(name_buf, (int32_t)value);
 				if (ret != 0) {
 					at_uart_send_line("ERROR");
@@ -5230,9 +5268,17 @@ int main(void)
 		return ret;
 	}
 
+	/* Apply persisted UART baud (if stored) before registering callbacks */
+	int32_t stored_baud = 0;
+	if (at_settings_get("uart_baud", &stored_baud) == 0) {
+		if (at_uart_set_baudrate((uint32_t)stored_baud) != 0) {
+			printk("Warning: failed to apply stored UART baud %d\n", (int)stored_baud);
+		}
+	}
+
 	/* Register callback for received command lines */
 	ret = at_uart_register_callback(at_command_callback);
-		if (ret < 0) {
+	if (ret < 0) {
 		printk("Failed to register AT UART callback (%d)\n", ret);
 		return ret;
 	}

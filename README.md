@@ -101,6 +101,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS bondable=?` returns the current bondable setting
      - Example: `ATS bondable=n` disables bonding
      - Example: `ATS bondable=y` enables bonding
+  - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
   - `vsp_svc_uuid` - VSP (Virtual Serial Port) service UUID (string setting, default: Laird/Ezurio VSP Service `569a1101b87f490c92cb11ba5ea5167c`, format: 32 hex characters for 128-bit UUID)
      - Example: `ATS vsp_svc_uuid=?` returns the current VSP service UUID
      - Example: `ATS vsp_svc_uuid=569a1101b87f490c92cb11ba5ea5167c` sets the VSP service UUID

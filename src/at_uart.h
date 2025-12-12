@@ -17,6 +17,9 @@ int at_uart_init(void);
 int at_uart_register_callback(at_uart_line_callback_t callback);
 int at_uart_send_line(const char *line);
 int at_uart_send_bytes(const uint8_t *data, size_t len);
+int at_uart_set_baudrate(uint32_t baudrate);
+int at_uart_wait_tx_idle(void);
+int at_uart_get_baudrate(uint32_t *baudrate);
 
 /* Legacy polling API - kept for compatibility if needed */
 int at_uart_get_line(char *line, size_t max_len, k_timeout_t timeout);

@@ -90,6 +90,10 @@ static const char *const iocap_valid_values[] = {
 /* Source: Bluetooth Core Specification, range 0x0006 (7.5ms) to 0x0C80 (4000ms) in units of 1.25ms */
 #define AT_SETTINGS_MIN_CONN_INT 0x0006    /* 7.5ms = 6 in units of 1.25ms */
 #define AT_SETTINGS_MAX_CONN_INT 0x0C80    /* 4000ms = 3200 in units of 1.25ms */
+/* UART baud rate (bps) */
+#define AT_SETTINGS_DEFAULT_UART_BAUD 115200
+#define AT_SETTINGS_MIN_UART_BAUD 1200
+#define AT_SETTINGS_MAX_UART_BAUD 2000000
 
 /* Setting metadata structure */
 struct setting_metadata {
@@ -160,6 +164,12 @@ static const struct setting_metadata settings_metadata[] = {
 		.min_value = AT_SETTINGS_MIN_CONN_INT,
 		.max_value = AT_SETTINGS_MAX_CONN_INT,
 		.default_value = AT_SETTINGS_DEFAULT_CONN_INT_MAX,
+	},
+	{
+		.name = "uart_baud",
+		.min_value = AT_SETTINGS_MIN_UART_BAUD,
+		.max_value = AT_SETTINGS_MAX_UART_BAUD,
+		.default_value = AT_SETTINGS_DEFAULT_UART_BAUD,
 	},
 };
 
