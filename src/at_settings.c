@@ -707,9 +707,11 @@ static int validate_vsp_autoconnect_value(const char *value)
 				param_str += 8;
 				char *endptr;
 				unsigned long timeout = strtoul(param_str, &endptr, 10);
-				if (endptr == param_str || *endptr == '\0' || timeout == 0 || timeout > 655) {
+				if (endptr == param_str || timeout > 655) {
 					return -EINVAL;
 				}
+				/* timeout=0 is allowed for infinite scanning */
+				/* *endptr can be '\0', ',', or whitespace - all are valid */
 				param_str = endptr;
 			}
 			/* Parse type= parameter */
@@ -717,10 +719,11 @@ static int validate_vsp_autoconnect_value(const char *value)
 				param_str += 5;
 				char *endptr;
 				unsigned long type = strtoul(param_str, &endptr, 10);
-				if (endptr == param_str || *endptr == '\0' ||
+				if (endptr == param_str ||
 				    (type != BT_ADDR_LE_PUBLIC && type != BT_ADDR_LE_RANDOM)) {
 					return -EINVAL;
 				}
+				/* *endptr can be '\0', ',', or whitespace - all are valid */
 				param_str = endptr;
 			} else {
 				return -EINVAL;
@@ -1155,7 +1158,7 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 		if (buffer_size < 80) {
 			return -ERANGE;
 		}
-		strncpy(buffer, "n|N|<mac>[,timeout=<sec>][,type=<0|1>] (e.g., 001122334455,timeout=30,type=1)", buffer_size - 1);
+		strncpy(buffer, "n|N|<mac>[,timeout=<0-655>][,type=<0|1>] (e.g., 001122334455,timeout=30,type=1 or 001122334455,timeout=0)", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

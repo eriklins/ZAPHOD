@@ -19,6 +19,7 @@ This project implements a Zephyr-based BLE firmware with two primary operating m
 - GATT client: discover, read, write, subscribe (notify/indicate), MTU exchange.
 - GATT server: dynamic services/characteristics, CCC handling, read/write events, configurable VSP hosting, configurable TX properties (`rd|not|ind`) and write mode preference.
 - ATS settings: persistent configuration for advertising, scanning, PHY, security, VSP UUIDs/props, GPIO connection indicator, and more.
+- VSP autoconnect: automatically scan and connect to a configured VSP server on boot, with automatic reconnection after disconnects.
 - Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.
 - UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.
 - GPIO: persistent `ATS gpio_conn` for connection-driven output, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
@@ -169,14 +170,16 @@ Set or query persistent configuration values (ATS).
   - `vsp_autoconnect` - Automatically scan and connect to a VSP server on boot (string setting, default: `n`, values: `n|N|<mac>[,timeout=<sec>][,type=<0|1>]`)
      - `n` or `N` - Disabled (default)
      - `<mac>` - 12-digit hex MAC address of the target VSP server (e.g., `001122334455`)
-     - `timeout=<sec>` - Optional timeout in seconds (1-655, default: 30). If the target is not found within this time, scanning stops and a timeout event is sent.
+     - `timeout=<sec>` - Optional timeout in seconds (0-655, default: 30). If the target is not found within this time, scanning stops and a timeout event is sent. Use `timeout=0` for infinite scanning (scan until target is found or manually stopped with `AT+SCANX`).
      - `type=<0|1>` - Optional address type: `0` for public address, `1` for random address (default: `1`)
      - When enabled, the device automatically starts scanning on boot. When the target MAC is found, it connects and enters VSP mode (equivalent to `AT+VSPCON`).
      - If the target is already connected, autoconnect does not start scanning.
+     - Scanning can be manually stopped with `AT+SCANX`, which will disable autoconnect (but the setting persists, so it will resume after reset).
      - Example: `ATS vsp_autoconnect=?` returns `n|N|<mac>[,timeout=<sec>][,type=<0|1>]`
      - Example: `ATS vsp_autoconnect=n` disables autoconnect
      - Example: `ATS vsp_autoconnect=001122334455` enables autoconnect with default timeout (30s) and random address type
      - Example: `ATS vsp_autoconnect=001122334455,timeout=60,type=0` enables autoconnect with 60-second timeout and public address type
+     - Example: `ATS vsp_autoconnect=001122334455,timeout=0` enables autoconnect with infinite scanning (no timeout)
 - **GPIO Parameters:**
   - `gpio_conn` - Drive a GPIO based on connection activity (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
      - `none` - Disabled (no GPIO driven, default)

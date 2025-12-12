@@ -1229,9 +1229,10 @@ static int parse_vsp_autoconnect(const char *value, uint8_t *mac_out, uint8_t *a
 				if (endptr == param_str || (*endptr != '\0' && *endptr != ',' && !isspace((unsigned char)*endptr))) {
 					return -EINVAL;
 				}
-				if (timeout == 0 || timeout > 655) {
+				if (timeout > 655) {
 					return -EINVAL;
 				}
+				/* timeout=0 is allowed for infinite scanning */
 				*timeout_sec_out = (uint32_t)timeout;
 				param_str = endptr;
 			}
@@ -1346,9 +1347,11 @@ static void vsp_autoconnect_start_handler(struct k_work *work)
 
 	vsp_autoconnect.scanning = true;
 
-	/* Schedule timeout */
+	/* Schedule timeout (skip if timeout=0 for infinite scanning) */
 	k_work_cancel_delayable(&vsp_autoconnect.timeout_work);
-	k_work_schedule(&vsp_autoconnect.timeout_work, K_SECONDS(vsp_autoconnect.timeout_sec));
+	if (vsp_autoconnect.timeout_sec > 0) {
+		k_work_schedule(&vsp_autoconnect.timeout_work, K_SECONDS(vsp_autoconnect.timeout_sec));
+	}
 }
 
 /* VSP autoconnect timeout handler */
@@ -1609,6 +1612,14 @@ int at_ble_scan_stop(void)
 
 	scanning_active = false;
 	k_work_cancel_delayable(&scan_timeout_work);
+
+	/* If autoconnect was active, disable it when scan is manually stopped */
+	if (vsp_autoconnect.active && vsp_autoconnect.scanning) {
+		vsp_autoconnect.active = false;
+		vsp_autoconnect.scanning = false;
+		k_work_cancel_delayable(&vsp_autoconnect.timeout_work);
+		/* Autoconnect is disabled - user must re-enable with ATS vsp_autoconnect=<mac> to resume */
+	}
 
 	return 0;
 }
@@ -4133,12 +4144,26 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		update_gpio_conn_indicator();
 	}
 
+	/* Save VSP flag before resetting slot (conn_slot_reset clears it) */
+	bool was_vsp = slot->is_vsp;
+
 	conn_slot_reset(slot);
 
 	/* If we host VSP as a peripheral and autostart is enabled, restart advertising */
 	if (vsp_periph.setting_enabled) {
 		vsp_adv_restart_attempts = 0;
 		k_work_schedule(&vsp_adv_restart_work, K_MSEC(250));
+	}
+
+	/* If this was a VSP connection and autoconnect is configured, restart autoconnect scanning */
+	if (was_vsp) {
+		char vsp_autoconnect_str[64];
+		int ret = at_settings_get_string("vsp_autoconnect", vsp_autoconnect_str, sizeof(vsp_autoconnect_str));
+		if (ret >= 0 && strcasecmp(vsp_autoconnect_str, "n") != 0) {
+			/* Autoconnect is still configured - re-apply it to restart scanning */
+			/* This will restore the autoconnect state and schedule scanning to start after a delay */
+			at_ble_apply_vsp_autoconnect();
+		}
 	}
 }
 
