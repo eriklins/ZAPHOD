@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.1.3
+Version: 0.1.5
 
 ## Overview
 
@@ -75,6 +75,7 @@ Set or query persistent configuration values (ATS).
   - Returns `OK` on success
   - Example: `AT S restore` restores all settings to defaults
 - **Configuration Parameters:**
+  - **BLE Connection Parameters:**
   - `scan_interval` - BLE scan interval (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
   - `scan_window` - BLE scan window (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be <= scan_interval)
   - `scan_interval_coded` - BLE scan interval for coded PHY (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
@@ -85,6 +86,7 @@ Set or query persistent configuration values (ATS).
   - `sup_timeout` - BLE connection supervision timeout (in units of 10ms, default: 400 = 4000ms, range: 10-3200)
   - `conn_int_min` - BLE connection interval minimum (in units of 1.25ms, default: 24 = 30ms, range: 6-3200, must be <= conn_int_max)
   - `conn_int_max` - BLE connection interval maximum (in units of 1.25ms, default: 40 = 50ms, range: 6-3200, must be >= conn_int_min)
+  - **BLE Pairing/Bonding Parameters:**
   - `iocap` - BLE I/O capability for pairing (string setting, default: `justworks`, values: `justworks`, `passkey_entry`, `passkey_display`, `passkey_compare`, `out-of-band`, multiple values can be separated by `|`)
      - `justworks` - No input/output capability (Just Works pairing)
      - `passkey_entry` - Keyboard-only capability (enter passkey on this device)
@@ -101,7 +103,29 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS bondable=?` returns the current bondable setting
      - Example: `ATS bondable=n` disables bonding
      - Example: `ATS bondable=y` enables bonding
-  - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
+  - **BLE Advertising Parameters:**
+  - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
+     - `n` or `N` - Disable autostart (default)
+     - `<adv_type>|<adv_int>` - Enable autostart with specified advertising type and interval
+       - `adv_type` - Advertising type: `ADV_IND`, `ADV_DIRECT_IND`, `ADV_SCAN_IND`, or `ADV_NONCONN_IND`
+       - `adv_int` - Advertising interval in milliseconds (positive integer, typically 20-10240)
+     - On startup, if not `n` or `N`, the system will:
+       1. Load saved advertisement and scan response data (using `AT+ADVLOAD`)
+       2. Start advertising with the specified type and interval (using `AT+ADVSTART`)
+     - If loading fails (e.g., no saved data), autostart is skipped (logged but non-fatal)
+     - If starting advertising fails, autostart is skipped (logged but non-fatal)
+     - Example: `ATS adv_autostart=?` returns the current autostart setting
+     - Example: `ATS adv_autostart=n` disables autostart
+     - Example: `ATS adv_autostart=ADV_IND|250` enables autostart with connectable undirected advertising at 250ms interval
+  - **BLE GATT Server Parameters:**
+  - `gattsrd_event` - Enable/disable GATTSRD (GATT Server Read) events (string setting, default: `n`, values: `y|Y|n|N`)
+     - `y` or `Y` - Enable GATTSRD events (sent when a GATT client reads a characteristic or descriptor)
+     - `n` or `N` - Disable GATTSRD events (default)
+     - When enabled, a `GATTSRD` event is sent asynchronously whenever a GATT client reads a characteristic or descriptor value
+     - Example: `ATS gattsrd_event=?` returns the current setting
+     - Example: `ATS gattsrd_event=y` enables GATTSRD events
+     - Example: `ATS gattsrd_event=n` disables GATTSRD events
+  - **VSP Mode Parameters:**
   - `vsp_svc_uuid` - VSP (Virtual Serial Port) service UUID (string setting, default: Laird/Ezurio VSP Service `569a1101b87f490c92cb11ba5ea5167c`, format: 32 hex characters for 128-bit UUID)
      - Example: `ATS vsp_svc_uuid=?` returns the current VSP service UUID
      - Example: `ATS vsp_svc_uuid=569a1101b87f490c92cb11ba5ea5167c` sets the VSP service UUID
@@ -132,26 +156,7 @@ Set or query persistent configuration values (ATS).
      - `ind` - Enable indications on TX characteristic
      - Combinations allowed, e.g., `rd|not|ind`, `rd|ind`, `not`, etc.
      - Example: `ATS vsp_tx_props=rd|not|ind`
-  - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
-     - `n` or `N` - Disable autostart (default)
-     - `<adv_type>|<adv_int>` - Enable autostart with specified advertising type and interval
-       - `adv_type` - Advertising type: `ADV_IND`, `ADV_DIRECT_IND`, `ADV_SCAN_IND`, or `ADV_NONCONN_IND`
-       - `adv_int` - Advertising interval in milliseconds (positive integer, typically 20-10240)
-     - On startup, if not `n` or `N`, the system will:
-       1. Load saved advertisement and scan response data (using `AT+ADVLOAD`)
-       2. Start advertising with the specified type and interval (using `AT+ADVSTART`)
-     - If loading fails (e.g., no saved data), autostart is skipped (logged but non-fatal)
-     - If starting advertising fails, autostart is skipped (logged but non-fatal)
-     - Example: `ATS adv_autostart=?` returns the current autostart setting
-     - Example: `ATS adv_autostart=n` disables autostart
-     - Example: `ATS adv_autostart=ADV_IND|250` enables autostart with connectable undirected advertising at 250ms interval
-  - `gattsrd_event` - Enable/disable GATTSRD (GATT Server Read) events (string setting, default: `n`, values: `y|Y|n|N`)
-     - `y` or `Y` - Enable GATTSRD events (sent when a GATT client reads a characteristic or descriptor)
-     - `n` or `N` - Disable GATTSRD events (default)
-     - When enabled, a `GATTSRD` event is sent asynchronously whenever a GATT client reads a characteristic or descriptor value
-     - Example: `ATS gattsrd_event=?` returns the current setting
-     - Example: `ATS gattsrd_event=y` enables GATTSRD events
-     - Example: `ATS gattsrd_event=n` disables GATTSRD events
+  - **GPIO Parameters:**
   - `gpio_conn` - Drive a GPIO based on connection activity (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
      - `none` - Disabled (no GPIO driven, default)
      - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high while at least one BLE connection is active (central or peripheral role), drive low when no connections are active
@@ -161,6 +166,8 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_conn=1.14|hi` drives GPIO controller 1, pin 14 high when any BLE connection exists, low otherwise
      - Example: `ATS gpio_conn=9.0|lo` drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
+  - **UART Parameters:**
+  - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
 
 ### BLE Central Role Commands
 Commands for the central role, where ZAPHOD initiates discovery and connections to other peripherals.
