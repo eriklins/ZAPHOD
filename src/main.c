@@ -112,7 +112,7 @@ static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
 /* Version information */
 #define AT_CMD_VERSION_MAJOR 0
 #define AT_CMD_VERSION_MINOR 1
-#define AT_CMD_VERSION_PATCH 3
+#define AT_CMD_VERSION_PATCH 4
 
 /* Supported PHY information (bitfield) */
 
@@ -545,7 +545,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "vsp_tx_props") == 0 ||
 					  strcmp(name_buf, "adv_autostart") == 0 ||
 					  strcmp(name_buf, "gattsrd_event") == 0 ||
-					  strcmp(name_buf, "gpio_conn") == 0);
+					  strcmp(name_buf, "gpio_conn") == 0 ||
+					  strcmp(name_buf, "default_phy") == 0);
 
 		/* Check if it's a range query (name?) */
 		if (*name_end == '?') {
@@ -640,6 +641,10 @@ static void at_process_command(const char *cmd)
 				/* If gattsrd_event was changed, apply the new setting */
 				if (strcmp(name_buf, "gattsrd_event") == 0) {
 					at_ble_apply_gattsrd_event_setting();
+				}
+				/* If default_phy was changed, apply the new setting */
+				if (strcmp(name_buf, "default_phy") == 0) {
+					at_ble_apply_default_phy_setting();
 				}
 				/* If VSP peripheral settings changed, apply */
 				if (strcmp(name_buf, "vsp_mode") == 0 || strcmp(name_buf, "vsp_tx_props") == 0) {
@@ -1723,6 +1728,386 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* === Extended Advertising Commands === */
+
+	/* Check for AT+EADVCLR (clear extended adv data) */
+	if (strncmp(normalized, "AT+EADVCLR", 10) == 0) {
+		int ret = at_ble_adv_clear(false, true); /* clear both adv and scan */
+		if (ret < 0) {
+			at_uart_send_line("ERROR");
+		} else {
+			at_uart_send_line("OK");
+		}
+		return;
+	}
+
+	/* Check for AT+EADVADD (extended adv add element) */
+	if (strncmp(normalized, "AT+EADVADD", 10) == 0) {
+		const char *param_str = original_cmd;
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "EADVADD", 7) == 0) {
+				param_str += 7;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		/* Require space before parameters */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		bool has_ad = false;
+		uint8_t ad_type = 0;
+		const char *data_str = NULL;
+
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+			if (strncasecmp_local(param_str, "ad=", 3) == 0) {
+				param_str += 3;
+				if (strncasecmp_local(param_str, "0x", 2) == 0) {
+					param_str += 2;
+				}
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 16);
+				if (endptr == param_str || val > 0xFF ||
+				    (*endptr != '\0' && *endptr != ',' &&
+				     !isspace((unsigned char)*endptr))) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				ad_type = (uint8_t)val;
+				has_ad = true;
+				param_str = endptr;
+			} else if (strncasecmp_local(param_str, "data=", 5) == 0) {
+				param_str += 5;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				if (*value_start == '"') {
+					value_end = strchr(value_start + 1, '"');
+					if (value_end == NULL) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+					value_end++;
+				} else {
+					while (*value_end != '\0' && *value_end != ',' &&
+					       !isspace((unsigned char)*value_end)) {
+						value_end++;
+					}
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 512) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				static char data_buf[512];
+				memcpy(data_buf, value_start, value_len);
+				data_buf[value_len] = '\0';
+				data_str = data_buf;
+				param_str = value_end;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			if (*param_str == ',') {
+				param_str++;
+			}
+		}
+
+		if (!has_ad || data_str == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		size_t index;
+		int err = at_ble_adv_add(false, ad_type, (data_str[0] == '"') ? "asc" : "hex", data_str, &index);
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		char response[32];
+		snprintf(response, sizeof(response), "OK,idx=%zu", index);
+		at_uart_send_line(response);
+		return;
+	}
+
+	/* Check for AT+EADVCHANGE */
+	if (strncmp(normalized, "AT+EADVCHANGE", 13) == 0) {
+		const char *param_str = original_cmd;
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "EADVCHANGE", 10) == 0) {
+				param_str += 10;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		size_t index = 0;
+		bool has_index = false;
+		const char *data_str = NULL;
+
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+			if (strncasecmp_local(param_str, "idx=", 4) == 0) {
+				param_str += 4;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > SIZE_MAX ||
+				    (*endptr != '\0' && *endptr != ',' &&
+				     !isspace((unsigned char)*endptr))) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				index = (size_t)val;
+				has_index = true;
+				param_str = endptr;
+			} else if (strncasecmp_local(param_str, "data=", 5) == 0) {
+				param_str += 5;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				if (*value_start == '"') {
+					value_end = strchr(value_start + 1, '"');
+					if (value_end == NULL) {
+						at_uart_send_line("ERROR");
+						return;
+					}
+					value_end++;
+				} else {
+					while (*value_end != '\0' && *value_end != ',' &&
+					       !isspace((unsigned char)*value_end)) {
+						value_end++;
+					}
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 512) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				static char data_buf[512];
+				memcpy(data_buf, value_start, value_len);
+				data_buf[value_len] = '\0';
+				data_str = data_buf;
+				param_str = value_end;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			if (*param_str == ',') {
+				param_str++;
+			}
+		}
+
+		if (!has_index || data_str == NULL) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		int err = at_ble_adv_change(false, index, (data_str[0] == '"') ? "asc" : "hex", data_str);
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+EADVSTART */
+	if (strncmp(normalized, "AT+EADVSTART", 12) == 0) {
+		const char *param_str = original_cmd;
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "EADVSTART", 9) == 0) {
+				param_str += 9;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		const char *adv_type_str = NULL;
+		bool has_type = false;
+		uint32_t interval_ms = 0;
+		bool has_interval = false;
+		uint8_t adv_phy = BT_GAP_LE_PHY_1M;
+
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str == '\0') {
+				break;
+			}
+			if (strncasecmp_local(param_str, "type=", 5) == 0) {
+				param_str += 5;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 32) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				static char type_buf[32];
+				memcpy(type_buf, value_start, value_len);
+				type_buf[value_len] = '\0';
+				for (size_t i = 0; i < value_len; i++) {
+					type_buf[i] = (char)toupper((unsigned char)type_buf[i]);
+				}
+				adv_type_str = type_buf;
+				has_type = true;
+				param_str = value_end;
+			} else if (strncasecmp_local(param_str, "int=", 4) == 0) {
+				param_str += 4;
+				char *endptr;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val == 0 || val > UINT32_MAX ||
+				    (*endptr != '\0' && *endptr != ',' &&
+				     !isspace((unsigned char)*endptr))) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				interval_ms = (uint32_t)val;
+				has_interval = true;
+				param_str = endptr;
+			} else if (strncasecmp_local(param_str, "phy=", 4) == 0) {
+				param_str += 4;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= 16) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				char value_buf[16];
+				memcpy(value_buf, value_start, value_len);
+				value_buf[value_len] = '\0';
+				for (size_t i = 0; i < value_len; i++) {
+					value_buf[i] = (char)tolower((unsigned char)value_buf[i]);
+				}
+				if (strcmp(value_buf, "1mphy") == 0) {
+					adv_phy = BT_GAP_LE_PHY_1M;
+				} else if (strcmp(value_buf, "lecoded") == 0) {
+					adv_phy = BT_GAP_LE_PHY_CODED;
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				param_str = value_end;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			if (*param_str == ',') {
+				param_str++;
+			}
+		}
+
+		if (!has_type || !has_interval) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		if (strcmp(adv_type_str, "ADV_DIRECT_IND") == 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		int err = at_ble_eadv_start(adv_type_str, interval_ms, adv_phy);
+		if (err != 0) {
+			char msg[32];
+			snprintf(msg, sizeof(msg), "ERROR,err=%d", err);
+			at_uart_send_line(msg);
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+EADVSTOP */
+	if (strcmp(normalized, "AT+EADVSTOP") == 0) {
+		int err = at_ble_eadv_stop();
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+		} else {
+			at_uart_send_line("OK");
+		}
+		return;
+	}
+
 	/* Check for AT+ADVSTART (start advertising) */
 	if (strncmp(normalized, "AT+ADVSTART", 11) == 0) {
 		/* Find the parameter start in the original command */
@@ -1847,9 +2232,11 @@ static void at_process_command(const char *cmd)
 		}
 
 		/* Call BLE function to start advertising */
-		int err = at_ble_adv_start(adv_type_str, interval_ms);
+		int err = at_ble_adv_start(adv_type_str, interval_ms, BT_GAP_LE_PHY_1M);
 		if (err != 0) {
-			at_uart_send_line("ERROR");
+			char msg[32];
+			snprintf(msg, sizeof(msg), "ERROR,err=%d", err);
+			at_uart_send_line(msg);
 			return;
 		}
 

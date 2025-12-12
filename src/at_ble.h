@@ -71,6 +71,8 @@ void at_ble_vsp_trigger_uart_forward(void);
 int at_ble_pairing_start(uint8_t slot_id, bt_security_t level);
 int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int passkey,
 			   const uint8_t *oob_local, const uint8_t *oob_remote);
+/* Apply default PHY preference (ATS default_phy) */
+void at_ble_apply_default_phy_setting(void);
 /* Re-register auth callbacks based on current iocap setting */
 void at_ble_reregister_auth_callbacks(void);
 /* Apply bondable setting from ATS configuration */
@@ -92,9 +94,11 @@ int at_ble_req_phy(uint8_t slot_id, uint8_t phy);
 int at_ble_adv_add(bool is_scan_response, uint8_t type, const char *fmt, const char *data_str, size_t *out_index);
 int at_ble_adv_change(bool is_scan_response, size_t index, const char *fmt, const char *data_str);
 int at_ble_adv_clear(bool is_scan_response, bool clear_both);
-int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms);
+int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t phy);
 int at_ble_adv_stop(void);
 int at_ble_adv_restart(void);
+int at_ble_eadv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t phy);
+int at_ble_eadv_stop(void);
 int at_ble_adv_save(bool is_scan_response, bool save_both);
 int at_ble_adv_load(bool is_scan_response, bool load_both);
 int at_ble_adv_delete(bool is_scan_response, bool delete_both);

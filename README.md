@@ -216,35 +216,9 @@ Modes at a glance
   - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
   - Example: `AT+REQMTU id=0` requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes
 - `AT+REQPHY id=<slot>,phy=<1mphy|2mphy|lecoded>` - Request PHY update for an active BLE connection
-  - `id=<slot>` - Connection slot index (mandatory)
-  - `phy=<1mphy|2mphy|lecoded>` - PHY to request (mandatory)
-    - `1mphy` - 1M PHY (1 Mbps data rate)
-    - `2mphy` - 2M PHY (2 Mbps data rate, requires `CONFIG_BT_CTLR_PHY_2M`)
-    - `lecoded` - LE Coded PHY (extended range with FEC, requires `CONFIG_BT_CTLR_PHY_CODED`)
-  - Only accepts PHYs that are supported by the hardware (check with `AT I phys` to see supported PHYs)
-  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection doesn't exist, PHY is invalid, or PHY is not supported by hardware
-  - PHY update is asynchronous; the actual negotiated PHY may differ if the peer doesn't support the requested PHY
-  - When the update completes, a `PHY_CHANGED id=<slot>,tx_phy=<phy>,rx_phy=<phy>` event is sent with the negotiated PHY values (`1mphy`, `2mphy`, or `lecoded`)
-  - The actual PHY can also be queried using `AT+CONPARM id=<slot>,phy_tx` and `AT+CONPARM id=<slot>,phy_rx` after the update completes
-  - Example: `AT+REQPHY id=0,phy=2mphy` requests 2M PHY update; if the peer supports 2M, you'll receive `PHY_CHANGED id=0,tx_phy=2,rx_phy=2`
-- `AT+CONPARM id=<slot>,<param>` - Get actual connection parameter value for an active BLE connection
-  - `id=<slot>` - Connection slot index (mandatory)
-  - `<param>` - Parameter name (mandatory, case-insensitive)
-  - Returns the actual negotiated/current value of the specified parameter (not the configured value)
-  - Available parameters (names aligned with ATS settings):
-    - `mtu_size` - Current MTU size (in bytes, default: 23 if not exchanged)
-    - `conn_int` - Connection interval (in units of 1.25ms)
-    - `slave_latency` - Slave latency (number of connection events that can be skipped)
-    - `sup_timeout` - Supervision timeout (in units of 10ms)
-    - `phy_tx` - TX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
-    - `phy_rx` - RX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
-    - `data_len_tx` - TX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
-    - `data_len_rx` - RX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
-  - Returns the parameter value as a string, or `ERROR` if the connection doesn't exist or the parameter is invalid/not available
-  - Example: `AT+CONPARM id=0,mtu_size` returns the current MTU (e.g., `65` or `517`)
-  - Example: `AT+CONPARM id=0,conn_int` returns the connection interval (e.g., `24` = 30ms)
-  - Example: `AT+CONPARM id=0,slave_latency` returns the slave latency (e.g., `0`)
-  - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
+- ATS `default_phy` (string) - Default preferred PHY mask for new connections
+  - Values: any combination of `1mphy`, `2mphy`, `lecoded` separated by `|` (e.g., `1mphy|lecoded`)
+  - Default: `1mphy|2mphy|lecoded` (no preference)
 
 #### Pairing Commands
 
@@ -462,7 +436,7 @@ Modes at a glance
   - Example: `AT+ADVCLR` clears both advertisement and scan response data
   - Example: `AT+ADVCLR rpt=adv` clears only advertisement data
   - Example: `AT+ADVCLR rpt=scn` clears only scan response data
-- `AT+ADVSTART type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>` - Start BLE advertising with composed data
+- `AT+ADVSTART type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>` - Start BLE legacy advertising (1M) with composed data
   - `type=<ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND>` - Advertising type (mandatory)
      - `ADV_IND` - Connectable undirected advertising (general discoverable, connectable)
      - `ADV_DIRECT_IND` - Connectable directed advertising (directed to specific device, uses fast interval)
@@ -477,13 +451,14 @@ Modes at a glance
   - Returns `ERROR` on invalid parameters, missing data, or if advertising fails to start
   - Uses the advertisement and scan response data previously composed with `AT+ADVADD`
   - If no advertisement data has been added, advertising will start with empty data
-  - Example: `AT+ADVSTART type=ADV_IND,int=100` starts connectable undirected advertising with 100ms interval
-  - Example: `AT+ADVSTART type=ADV_NONCONN_IND,int=500` starts non-connectable advertising with 500ms interval
+  - Example: `AT+ADVSTART type=ADV_IND,int=100` starts connectable undirected advertising with 100ms interval on 1M PHY
+  - Example: `AT+ADVSTART type=ADV_NONCONN_IND,int=500,phy=lecoded` starts non-connectable advertising on LE Coded PHY (if supported)
 - `AT+ADVSTOP` - Stop BLE advertising
   - No parameters required
   - Returns `OK` if advertising was stopped successfully
   - Returns `ERROR` if advertising was not active or if stopping failed
   - Example: `AT+ADVSTOP` stops the currently active advertising
+  - Stops both legacy and any active extended advertising instances (acts as a global stop)
 - `AT+ADVRESTART` - Stop and restart BLE advertising with previous parameters
   - No parameters required
   - Uses the last `type` and `int` values from the most recent `AT+ADVSTART` command
@@ -527,6 +502,48 @@ Modes at a glance
   - Example: `AT+ADVDEL` deletes both saved advertisement and scan response data
   - Example: `AT+ADVDEL rpt=adv` deletes only saved advertisement data
   - Example: `AT+ADVDEL rpt=scn` deletes only saved scan response data
+
+### Extended Advertising Commands
+
+- `AT+EADVCLR` - Clear extended advertisement data
+- `AT+EADVADD ad=0x<hex>,data=<hex|"ascii">` - Add an AD element (no scan response supported in connectable ext adv)
+- `AT+EADVCHANGE idx=<n>,data=<hex|"ascii">` - Modify an AD element by index
+- `AT+EADVSTART type=<ADV_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>[,phy=1mphy|lecoded]` - Start extended advertising (no scan response when connectable)
+- `AT+EADVSTOP` - Stop extended advertising
+  - Only stops the extended advertising set; legacy advertising (if any) continues
+  - Note: starting extended advertising requires stopping any active legacy advertising first (e.g., via `AT+ADVSTOP`); otherwise `AT+EADVSTART` may return `ERROR,err=-12` (`-ENOMEM`) because the controller only supports one advertising set at a time
+- ATS `default_phy` (string) - Default preferred PHY mask for new connections
+  - Values: any combination of `1mphy`, `2mphy`, `lecoded` separated by `|` (e.g., `1mphy|lecoded`)
+  - Default: `1mphy|2mphy|lecoded` (no preference)
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `phy=<1mphy|2mphy|lecoded>` - PHY to request (mandatory)
+    - `1mphy` - 1M PHY (1 Mbps data rate)
+    - `2mphy` - 2M PHY (2 Mbps data rate, requires `CONFIG_BT_CTLR_PHY_2M`)
+    - `lecoded` - LE Coded PHY (extended range with FEC, requires `CONFIG_BT_CTLR_PHY_CODED`)
+  - Only accepts PHYs that are supported by the hardware (check with `AT I phys` to see supported PHYs)
+  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection doesn't exist, PHY is invalid, or PHY is not supported by hardware
+  - PHY update is asynchronous; the actual negotiated PHY may differ if the peer doesn't support the requested PHY
+  - When the update completes, a `PHY_CHANGED id=<slot>,tx_phy=<phy>,rx_phy=<phy>` event is sent with the negotiated PHY values (`1mphy`, `2mphy`, or `lecoded`)
+  - The actual PHY can also be queried using `AT+CONPARM id=<slot>,phy_tx` and `AT+CONPARM id=<slot>,phy_rx` after the update completes
+  - Example: `AT+REQPHY id=0,phy=2mphy` requests 2M PHY update; if the peer supports 2M, you'll receive `PHY_CHANGED id=0,tx_phy=2,rx_phy=2`
+- `AT+CONPARM id=<slot>,<param>` - Get actual connection parameter value for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `<param>` - Parameter name (mandatory, case-insensitive)
+  - Returns the actual negotiated/current value of the specified parameter (not the configured value)
+  - Available parameters (names aligned with ATS settings):
+    - `mtu_size` - Current MTU size (in bytes, default: 23 if not exchanged)
+    - `conn_int` - Connection interval (in units of 1.25ms)
+    - `slave_latency` - Slave latency (number of connection events that can be skipped)
+    - `sup_timeout` - Supervision timeout (in units of 10ms)
+    - `phy_tx` - TX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
+    - `phy_rx` - RX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
+    - `data_len_tx` - TX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
+    - `data_len_rx` - RX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
+  - Returns the parameter value as a string, or `ERROR` if the connection doesn't exist or the parameter is invalid/not available
+  - Example: `AT+CONPARM id=0,mtu_size` returns the current MTU (e.g., `65` or `517`)
+  - Example: `AT+CONPARM id=0,conn_int` returns the connection interval (e.g., `24` = 30ms)
+  - Example: `AT+CONPARM id=0,slave_latency` returns the slave latency (e.g., `0`)
+  - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
 
 #### GATT Server Commands
 

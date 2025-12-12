@@ -422,6 +422,13 @@ static size_t scan_data_count = 0;
 /* Last advertising parameters for restart */
 static char last_adv_type[16] = "";
 static uint32_t last_adv_interval_ms = 0;
+static uint8_t last_adv_phy = BT_GAP_LE_PHY_1M;
+
+/* Extended advertising handle (used for coded PHY) */
+static struct bt_le_ext_adv *ext_adv = NULL;
+static char last_eadv_type[16] = "";
+static uint32_t last_eadv_interval_ms = 0;
+static uint8_t last_eadv_phy = BT_GAP_LE_PHY_1M;
 
 /* Extract device name from advertisement data */
 static const char *extract_device_name(const struct bt_data *ad, size_t ad_len)
@@ -798,6 +805,39 @@ static bool iocap_has_method(const char *iocap_str, const char *method)
 	return false;
 }
 
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+void at_ble_apply_default_phy_setting(void)
+{
+	char phy_str[32];
+	int ret = at_settings_get_string("default_phy", phy_str, sizeof(phy_str));
+	if (ret < 0) {
+		return;
+	}
+
+	uint8_t mask = 0;
+	char buf[32];
+	strncpy(buf, phy_str, sizeof(buf) - 1);
+	buf[sizeof(buf) - 1] = '\0';
+	char *token = strtok(buf, "|");
+	while (token != NULL) {
+		if (strcasecmp(token, "1mphy") == 0) {
+			mask |= BT_GAP_LE_PHY_1M;
+		} else if (strcasecmp(token, "2mphy") == 0) {
+			mask |= BT_GAP_LE_PHY_2M;
+		} else if (strcasecmp(token, "lecoded") == 0) {
+			mask |= BT_GAP_LE_PHY_CODED;
+		}
+		token = strtok(NULL, "|");
+	}
+
+	if (mask == 0) {
+		return;
+	}
+
+	bt_conn_le_set_default_phy(mask, mask);
+}
+#endif /* CONFIG_BT_USER_PHY_UPDATE */
+
 /* Build auth_cb structure based on iocap setting */
 static void build_auth_cb_from_iocap(struct bt_conn_auth_cb *cb, const char *iocap_str)
 {
@@ -1121,7 +1161,7 @@ static void at_ble_apply_adv_autostart(void)
 	}
 
 	/* Start advertising */
-	ret = at_ble_adv_start(adv_type_str, interval_ms);
+	ret = at_ble_adv_start(adv_type_str, interval_ms, BT_GAP_LE_PHY_1M);
 	if (ret < 0) {
 		/* Failed to start - log and continue */
 		printk("Failed to start advertising on autostart (%d)\n", ret);
@@ -1218,6 +1258,8 @@ int at_ble_init(void)
 	/* Set default PHY to "no preference" to prevent automatic PHY updates after connection */
 	/* This allows manual control via AT+REQPHY command */
 	bt_conn_le_set_default_phy(BT_GAP_LE_PHY_NONE, BT_GAP_LE_PHY_NONE);
+	/* Apply ATS default_phy preference (if set) */
+	at_ble_apply_default_phy_setting();
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
 
 	scanning_active = false;
@@ -5319,7 +5361,7 @@ int at_ble_adv_clear(bool is_scan_response, bool clear_both)
 	return 0;
 }
 
-int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms)
+int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t phy)
 {
 	/* Convert stored advertisement data to struct bt_data arrays */
 	static struct bt_data ad_bt_data[AT_BLE_MAX_ADV_ELEMENTS];
@@ -5381,24 +5423,184 @@ int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms)
 		return -EINVAL; /* Invalid advertising type */
 	}
 
-	/* Start advertising */
-	int err = bt_le_adv_start(&adv_param, ad_bt_data, adv_data_count,
-				   sd_bt_data, scan_data_count);
-	if (err != 0) {
-		return err;
+	/* Apply PHY selection and start advertising */
+	if (phy == BT_GAP_LE_PHY_CODED) {
+#if defined(CONFIG_BT_CTLR_PHY_CODED) && defined(CONFIG_BT_EXT_ADV) && defined(CONFIG_BT_CTLR_ADV_EXT)
+		/* Coded PHY requires extended advertising and no scan response */
+		if ((adv_param.options & BT_LE_ADV_OPT_CONN) && scan_data_count > 0) {
+			return -EINVAL;
+		}
+
+		/* Delete previous ext adv if present */
+		if (ext_adv != NULL) {
+			bt_le_ext_adv_stop(ext_adv);
+			bt_le_ext_adv_delete(ext_adv);
+			ext_adv = NULL;
+		}
+
+		adv_param.options |= BT_LE_ADV_OPT_CODED | BT_LE_ADV_OPT_EXT_ADV;
+		int err = bt_le_ext_adv_create(&adv_param, NULL, &ext_adv);
+		if (err != 0) {
+			return err;
+		}
+
+		err = bt_le_ext_adv_set_data(ext_adv, ad_bt_data, adv_data_count, NULL, 0);
+		if (err != 0) {
+			bt_le_ext_adv_delete(ext_adv);
+			ext_adv = NULL;
+			return err;
+		}
+
+		err = bt_le_ext_adv_start(ext_adv, NULL);
+		if (err != 0) {
+			bt_le_ext_adv_delete(ext_adv);
+			ext_adv = NULL;
+			return err;
+		}
+#else
+		return -ENOTSUP;
+#endif
+	} else {
+		/* 1M legacy path (allows scan response) */
+		int err = bt_le_adv_start(&adv_param, ad_bt_data, adv_data_count,
+					   sd_bt_data, scan_data_count);
+		if (err != 0) {
+			return err;
+		}
 	}
 
 	/* Store parameters for restart */
 	strncpy(last_adv_type, adv_type_str, sizeof(last_adv_type) - 1);
 	last_adv_type[sizeof(last_adv_type) - 1] = '\0';
 	last_adv_interval_ms = interval_ms;
+	last_adv_phy = phy;
 
 	return 0;
 }
 
+int at_ble_eadv_stop(void)
+{
+	if (ext_adv != NULL) {
+		bt_le_ext_adv_stop(ext_adv);
+		bt_le_ext_adv_delete(ext_adv);
+		ext_adv = NULL;
+	}
+	return 0;
+}
+
+int at_ble_eadv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t phy)
+{
+#if !(defined(CONFIG_BT_CTLR_PHY_CODED) && defined(CONFIG_BT_EXT_ADV) && defined(CONFIG_BT_CTLR_ADV_EXT))
+	ARG_UNUSED(adv_type_str);
+	ARG_UNUSED(interval_ms);
+	ARG_UNUSED(phy);
+	return -ENOTSUP;
+#else
+	/* Convert stored advertisement data to struct bt_data arrays */
+	static struct bt_data ad_bt_data[AT_BLE_MAX_ADV_ELEMENTS];
+
+	for (size_t i = 0; i < adv_data_count; i++) {
+		ad_bt_data[i].type = adv_data[i].type;
+		ad_bt_data[i].data_len = adv_data[i].data_len;
+		ad_bt_data[i].data = adv_data[i].data;
+	}
+
+	/* Determine advertising type and options */
+	struct bt_le_adv_param adv_param = {
+		.id = BT_ID_DEFAULT,
+		.options = BT_LE_ADV_OPT_EXT_ADV,
+	};
+
+	/* Convert interval from milliseconds to 0.625ms units */
+	uint32_t interval_units = (interval_ms * 8) / 5;
+	if (interval_units < 32) {
+		interval_units = 32;
+	}
+	if (interval_units > 16384) {
+		interval_units = 16384;
+	}
+
+	adv_param.interval_min = (uint16_t)interval_units;
+	adv_param.interval_max = (uint16_t)interval_units;
+
+	/* Map advertising type */
+	if (strcmp(adv_type_str, "ADV_IND") == 0) {
+		adv_param.options |= BT_LE_ADV_OPT_CONN;
+	} else if (strcmp(adv_type_str, "ADV_DIRECT_IND") == 0) {
+		/* Not supported without target address; reject */
+		return -EINVAL;
+	} else if (strcmp(adv_type_str, "ADV_SCAN_IND") == 0) {
+		adv_param.options |= BT_LE_ADV_OPT_SCANNABLE;
+	} else if (strcmp(adv_type_str, "ADV_NONCONN_IND") == 0) {
+		/* No additional flags */
+	} else {
+		return -EINVAL;
+	}
+
+	/* Enforce no scan response on connectable extended adv */
+	if ((adv_param.options & BT_LE_ADV_OPT_CONN) && scan_data_count > 0) {
+		return -EINVAL;
+	}
+
+	/* Delete previous ext adv if present */
+	if (ext_adv != NULL) {
+		bt_le_ext_adv_stop(ext_adv);
+		bt_le_ext_adv_delete(ext_adv);
+		ext_adv = NULL;
+	}
+
+	if (phy == BT_GAP_LE_PHY_CODED) {
+		adv_param.options |= BT_LE_ADV_OPT_CODED;
+	} else if (phy == BT_GAP_LE_PHY_1M) {
+		/* no extra flag */
+	} else {
+		return -EINVAL;
+	}
+
+	int err = bt_le_ext_adv_create(&adv_param, NULL, &ext_adv);
+	if (err != 0) {
+		return err;
+	}
+
+	err = bt_le_ext_adv_set_data(ext_adv, ad_bt_data, adv_data_count, NULL, 0);
+	if (err != 0) {
+		bt_le_ext_adv_delete(ext_adv);
+		ext_adv = NULL;
+		return err;
+	}
+
+	err = bt_le_ext_adv_start(ext_adv, NULL);
+	if (err != 0) {
+		bt_le_ext_adv_delete(ext_adv);
+		ext_adv = NULL;
+		return err;
+	}
+
+	strncpy(last_eadv_type, adv_type_str, sizeof(last_eadv_type) - 1);
+	last_eadv_type[sizeof(last_eadv_type) - 1] = '\0';
+	last_eadv_interval_ms = interval_ms;
+	last_eadv_phy = phy;
+
+	return 0;
+#endif
+}
+
 int at_ble_adv_stop(void)
 {
-	return bt_le_adv_stop();
+	int err = 0;
+	/* Stop ext adv if active */
+	if (ext_adv != NULL) {
+		err = bt_le_ext_adv_stop(ext_adv);
+		bt_le_ext_adv_delete(ext_adv);
+		ext_adv = NULL;
+	}
+
+	/* Stop legacy adv (ignore if not running) */
+	int legacy_err = bt_le_adv_stop();
+	if (err == 0) {
+		err = legacy_err;
+	}
+	return err;
 }
 
 int at_ble_adv_restart(void)
@@ -5409,14 +5611,18 @@ int at_ble_adv_restart(void)
 	}
 
 	/* Stop current advertising (if any) */
-	int err = bt_le_adv_stop();
+	int err = at_ble_adv_stop();
 	if (err != 0 && err != -EALREADY) {
 		/* Ignore stop failures and attempt restart anyway */
 		printk("ADV: stop failed err=%d, continuing restart\n", err);
 	}
 
 	/* Restart with stored parameters */
-	return at_ble_adv_start(last_adv_type, last_adv_interval_ms);
+	if (last_adv_phy == 0) {
+		last_adv_phy = BT_GAP_LE_PHY_1M;
+	}
+
+	return at_ble_adv_start(last_adv_type, last_adv_interval_ms, last_adv_phy);
 }
 
 static void vsp_adv_restart_handler(struct k_work *work)

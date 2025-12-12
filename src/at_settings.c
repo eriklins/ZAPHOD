@@ -217,6 +217,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.max_len = AT_SETTINGS_MAX_ADV_AUTOSTART_LEN,
 	},
 	{
+		.name = "default_phy",
+		.default_value = "1mphy|2mphy|lecoded",
+		.max_len = 32,
+	},
+	{
 		.name = "gattsrd_event",
 		.default_value = "n",
 		.max_len = 2, /* "y" or "n" + null terminator */
@@ -875,6 +880,27 @@ int at_settings_set_string(const char *name, const char *value)
 		if (err < 0) {
 			return err;
 		}
+	} else if (strcmp(name, "default_phy") == 0) {
+		if (value == NULL || strlen(value) == 0 || strlen(value) >= 32) {
+			return -EINVAL;
+		}
+		char buf[32];
+		strncpy(buf, value, sizeof(buf) - 1);
+		buf[sizeof(buf) - 1] = '\0';
+		char *token = strtok(buf, "|");
+		bool any = false;
+		while (token != NULL) {
+			if (strcasecmp(token, "1mphy") != 0 &&
+			    strcasecmp(token, "2mphy") != 0 &&
+			    strcasecmp(token, "lecoded") != 0) {
+				return -EINVAL;
+			}
+			any = true;
+			token = strtok(NULL, "|");
+		}
+		if (!any) {
+			return -EINVAL;
+		}
 	} else if (strcmp(name, "gattsrd_event") == 0) {
 		err = validate_bondable_value(value);
 		if (err < 0) {
@@ -996,6 +1022,15 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "command|response", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	if (strcmp(name, "default_phy") == 0) {
+		if (buffer_size < 32) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "1mphy|2mphy|lecoded", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}
