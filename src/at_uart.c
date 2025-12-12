@@ -12,6 +12,9 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/sys/ring_buffer.h>
+#include <zephyr/logging/log.h>
+
+LOG_MODULE_REGISTER(at_uart, CONFIG_LOG_DEFAULT_LEVEL);
 
 #define AT_UART_NODE DT_ALIAS(uart0)
 
@@ -120,6 +123,12 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 
 			if (rx > 0) {
 				uint32_t written = ring_buf_put(&at_uart_rx_ring, buf, rx);
+
+				if (written < rx) {
+					/* Buffer overflow - some data was lost */
+					/* In VSP mode, this is critical - data loss occurred */
+					LOG_WRN("UART RX buffer overflow, %u bytes lost", rx - written);
+				}
 
 				if (written > 0) {
 					k_sem_give(&at_uart_rx_sem);

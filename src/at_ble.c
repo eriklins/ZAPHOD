@@ -2161,11 +2161,16 @@ static void vsp_uart_forward_handler(struct k_work *work)
 		return;
 	}
 
-	/* Read new UART data and append to pending buffer */
-	if (slot->vsp_uart_pending_len < sizeof(slot->vsp_uart_pending_buffer)) {
+	/* Read all available UART data and append to pending buffer */
+	/* Keep reading until ring buffer is empty or our buffer is full */
+	while (slot->vsp_uart_pending_len < sizeof(slot->vsp_uart_pending_buffer)) {
 		size_t available = sizeof(slot->vsp_uart_pending_buffer) - slot->vsp_uart_pending_len;
 		size_t new_data = at_uart_get_raw_bytes(
 			&slot->vsp_uart_pending_buffer[slot->vsp_uart_pending_len], available);
+		if (new_data == 0) {
+			/* No more data available in ring buffer */
+			break;
+		}
 		slot->vsp_uart_pending_len += new_data;
 	}
 
@@ -2220,6 +2225,19 @@ static void vsp_uart_forward_handler(struct k_work *work)
 
 	/* Write chunks until all data is sent or we need to wait for a response */
 	while (slot->vsp_uart_pending_offset < slot->vsp_uart_pending_len && !slot->write_in_progress) {
+		/* Try to read more UART data before writing to keep draining the ring buffer */
+		/* This helps prevent buffer overflow when data arrives faster than we can send */
+		while (slot->vsp_uart_pending_len < sizeof(slot->vsp_uart_pending_buffer)) {
+			size_t available = sizeof(slot->vsp_uart_pending_buffer) - slot->vsp_uart_pending_len;
+			size_t new_data = at_uart_get_raw_bytes(
+				&slot->vsp_uart_pending_buffer[slot->vsp_uart_pending_len], available);
+			if (new_data == 0) {
+				/* No more data available in ring buffer */
+				break;
+			}
+			slot->vsp_uart_pending_len += new_data;
+		}
+
 		/* Calculate chunk size */
 		size_t remaining = slot->vsp_uart_pending_len - slot->vsp_uart_pending_offset;
 		uint16_t chunk_len = (remaining > mtu) ? mtu : (uint16_t)remaining;
@@ -2238,17 +2256,15 @@ static void vsp_uart_forward_handler(struct k_work *work)
 			break;
 		}
 
-		slot->vsp_uart_pending_offset += chunk_len;
+		/* Don't update offset here - wait for callback to confirm write succeeded */
+		/* The offset will be updated in process_gatt_write_result_work after success */
+		/* This ensures we don't lose data if the write fails in the callback */
 
-		/* For write without response, clear write_in_progress immediately to allow next chunk */
-		/* For write with response, we need to wait for callback */
-		if (is_write_without_response) {
-			/* Write without response is fire-and-forget, clear flag immediately */
-			slot->write_in_progress = false;
-		} else {
-			/* Wait for write response callback before sending next chunk */
-			break;
-		}
+		/* Wait for callback before sending next chunk */
+		/* For write without response, callback indicates data is queued to controller */
+		/* For write with response, callback indicates write completed */
+		/* This ensures proper sequencing and prevents overwhelming the BLE stack */
+		break;
 	}
 
 	/* If all pending data has been written, reset the buffer */
@@ -3358,10 +3374,43 @@ static void process_gatt_write_result_work(struct k_work *work)
 		at_uart_send_line(msg);
 		}
 	} else {
-		/* In VSP mode, if write failed, clear pending buffer to prevent getting stuck */
+		/* In VSP mode, handle write result */
 		if (gatt_write_result.err != 0) {
+			/* Write failed - clear pending buffer to prevent getting stuck */
 			slot->vsp_uart_pending_len = 0;
 			slot->vsp_uart_pending_offset = 0;
+		} else {
+			/* Write succeeded - update offset by the amount that was written */
+			slot->vsp_uart_pending_offset += slot->write_length;
+			
+			/* If we've written all pending data, reset the buffer */
+			if (slot->vsp_uart_pending_offset >= slot->vsp_uart_pending_len) {
+				slot->vsp_uart_pending_len = 0;
+				slot->vsp_uart_pending_offset = 0;
+			} else {
+				/* Shift remaining data to the beginning of the buffer */
+				/* This frees up space at the end so we can read more UART data */
+				size_t remaining = slot->vsp_uart_pending_len - slot->vsp_uart_pending_offset;
+				memmove(slot->vsp_uart_pending_buffer,
+					&slot->vsp_uart_pending_buffer[slot->vsp_uart_pending_offset],
+					remaining);
+				slot->vsp_uart_pending_len = remaining;
+				slot->vsp_uart_pending_offset = 0;
+			}
+			
+			/* Read all available UART data that may have arrived while we were writing */
+			/* This ensures we don't miss data that arrived during the write operation */
+			/* Keep reading until ring buffer is empty or our buffer is full */
+			while (slot->vsp_uart_pending_len < sizeof(slot->vsp_uart_pending_buffer)) {
+				size_t available = sizeof(slot->vsp_uart_pending_buffer) - slot->vsp_uart_pending_len;
+				size_t new_data = at_uart_get_raw_bytes(
+					&slot->vsp_uart_pending_buffer[slot->vsp_uart_pending_len], available);
+				if (new_data == 0) {
+					/* No more data available in ring buffer */
+					break;
+				}
+				slot->vsp_uart_pending_len += new_data;
+			}
 		}
 	}
 
