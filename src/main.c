@@ -33,10 +33,7 @@
 
 #define APP_NAME "ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices"
 
-/* Version information */
-#define AT_CMD_VERSION_MAJOR 0
-#define AT_CMD_VERSION_MINOR 1
-#define AT_CMD_VERSION_PATCH 6
+#include "version.h"
 
 
 #define AT_CMD_BUFFER_LEN 1280
@@ -432,11 +429,7 @@ static void at_process_command(const char *cmd)
 		}
 
 		if (strcmp(key_buf, "app_ver") == 0) {
-			char version_str[16];
-			snprintf(version_str, sizeof(version_str), "%d.%d.%d",
-				 AT_CMD_VERSION_MAJOR, AT_CMD_VERSION_MINOR,
-				 AT_CMD_VERSION_PATCH);
-			at_uart_send_line(version_str);
+			at_uart_send_line(ZAPHOD_VERSION);
 			return;
 		}
 
