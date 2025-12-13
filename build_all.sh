@@ -6,10 +6,23 @@
 
 set -e  # Exit on error
 
-VERSION="0.1.6"
-
 # Get the directory where this script is located
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Extract version from version.h header file (relative to script directory)
+VERSION_FILE="${SCRIPT_DIR}/src/version.h"
+if [ ! -f "$VERSION_FILE" ]; then
+    echo "Error: version.h not found at $VERSION_FILE"
+    exit 1
+fi
+
+# Extract version string from version.h
+VERSION=$(grep -E '^#define ZAPHOD_VERSION' "$VERSION_FILE" | sed -E 's/^#define ZAPHOD_VERSION "([^"]+)"/\1/')
+
+if [ -z "$VERSION" ]; then
+    echo "Error: Could not extract version from $VERSION_FILE"
+    exit 1
+fi
 SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
 
 # Try to find zephyrproject root by looking for .west directory
@@ -48,6 +61,20 @@ cd "$ZEPHYR_ROOT"
 
 HEX_SOURCE="build/zephyr/zephyr.hex"
 PROJECT_ROOT="$ZEPHYR_ROOT/$PROJECT_DIR"
+README_FILE="${PROJECT_ROOT}/README.md"
+
+# Update README.md version if it exists
+if [ -f "$README_FILE" ]; then
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        # macOS - use -E for extended regex
+        sed -i '' -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$README_FILE"
+    else
+        # Linux
+        sed -i -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$README_FILE"
+    fi
+    echo "Updated README.md version to ${VERSION}"
+    echo ""
+fi
 
 # Array of board names (as used in west build command)
 BOARDS=(
