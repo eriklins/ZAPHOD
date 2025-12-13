@@ -156,6 +156,10 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 					/* Buffer overflow - some data was lost */
 					/* In VSP mode, this is critical - data loss occurred */
 					LOG_WRN("UART RX buffer overflow, %u bytes lost", rx - written);
+					
+					/* Trigger GPIO overflow indicator if configured */
+					extern void at_ble_trigger_gpio_ovfl(void);
+					at_ble_trigger_gpio_ovfl();
 				}
 
 				/* Always update RTS and trigger processing if any data was written */

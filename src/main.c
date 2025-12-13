@@ -627,6 +627,7 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "adv_autostart") == 0 ||
 					  strcmp(name_buf, "gattsrd_event") == 0 ||
 					  strcmp(name_buf, "gpio_conn") == 0 ||
+					  strcmp(name_buf, "gpio_ovfl") == 0 ||
 					  strcmp(name_buf, "default_phy") == 0 ||
 					  strcmp(name_buf, "uart_flow") == 0);
 
@@ -735,6 +736,11 @@ static void at_process_command(const char *cmd)
 				/* If gpio_conn was changed, apply the new setting */
 				if (strcmp(name_buf, "gpio_conn") == 0) {
 					at_ble_apply_gpio_conn_setting();
+				}
+				/* If gpio_ovfl was changed, apply the new setting */
+				if (strcmp(name_buf, "gpio_ovfl") == 0) {
+					extern void at_ble_apply_gpio_ovfl_setting(void);
+					at_ble_apply_gpio_ovfl_setting();
 				}
 				/* If vsp_autoconnect was changed, apply the new setting */
 				if (strcmp(name_buf, "vsp_autoconnect") == 0) {

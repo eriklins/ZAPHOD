@@ -257,6 +257,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.max_len = 16, /* e.g., "9.0|hi" or "1.14|lo" */
 	},
 	{
+		.name = "gpio_ovfl",
+		.default_value = "none",
+		.max_len = 16, /* e.g., "9.0|hi" or "1.14|lo" */
+	},
+	{
 		.name = "uart_flow",
 		.default_value = "n",
 		.max_len = 2, /* "y" or "n" + null terminator */
@@ -1032,6 +1037,9 @@ int at_settings_set_string(const char *name, const char *value)
 		}
 	} else if (strcmp(name, "gpio_conn") == 0) {
 		err = validate_gpio_conn_value(value);
+	} else if (strcmp(name, "gpio_ovfl") == 0) {
+		/* gpio_ovfl uses the same validation as gpio_conn */
+		err = validate_gpio_conn_value(value);
 		if (err < 0) {
 			return err;
 		}
@@ -1225,8 +1233,8 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 		return 0;
 	}
 
-	/* Handle gpio_conn allowed values */
-	if (strcmp(name, "gpio_conn") == 0) {
+	/* Handle gpio_conn and gpio_ovfl allowed values */
+	if (strcmp(name, "gpio_conn") == 0 || strcmp(name, "gpio_ovfl") == 0) {
 		/* Return format description */
 		if (buffer_size < 32) {
 			return -ERANGE;

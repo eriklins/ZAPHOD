@@ -22,7 +22,7 @@ This project implements a Zephyr-based BLE firmware with two primary operating m
 - VSP autoconnect: automatically scan and connect to a configured VSP server on boot, with automatic reconnection after disconnects.
 - Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.
 - UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.
-- GPIO: persistent `ATS gpio_conn` for connection-driven output, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
+- GPIO: persistent `ATS gpio_conn` for connection-driven output, `ATS gpio_ovfl` for UART buffer overflow indication, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
 
 Modes at a glance
 - AT Command Mode: issue commands over UART, receive responses/events, use ATS for persistent config.
@@ -190,6 +190,19 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_conn=1.14|hi` drives GPIO controller 1, pin 14 high when any BLE connection exists, low otherwise
      - Example: `ATS gpio_conn=9.0|lo` drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
+  - `gpio_ovfl` - Drive a GPIO when UART RX buffer overflow is detected (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
+    - `none` - Disabled (no GPIO driven, default)
+    - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high when UART RX buffer overflow is detected
+    - `<controller>.<pin>|lo` - Configure GPIO `<controller>.<pin>` as output, drive low when UART RX buffer overflow is detected
+    - The GPIO is driven to the active state when overflow is detected and remains active for at least 1 second
+    - If another overflow occurs within 1 second, the timer resets and the GPIO stays active for another 1 second
+    - After 1 second with no new overflows, the GPIO returns to the inactive state
+    - Useful for monitoring data loss in VSP mode or high-speed UART transfers
+    - The GPIO controller number corresponds to the devicetree node label (e.g., `gpio0`, `gpio1`, `gpio9`)
+    - Example: `ATS gpio_ovfl=?` returns the current setting
+    - Example: `ATS gpio_ovfl=1.15|hi` drives GPIO controller 1, pin 15 high when overflow is detected, returns to low after 1 second of no overflows
+    - Example: `ATS gpio_ovfl=9.1|lo` drives GPIO controller 9, pin 1 low when overflow is detected, returns to high after 1 second of no overflows
+    - Example: `ATS gpio_ovfl=none` disables the GPIO overflow indicator
 - **UART Parameters:**
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
   - `uart_flow` - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: `n`, values: `y|Y|n|N`). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. RTS is asserted (ready to receive) when the buffer has >20% space available, and deasserted (not ready) when the buffer has <20% space available. Requires RTS/CTS pins to be configured in the devicetree overlay.

@@ -427,6 +427,23 @@ static struct gpio_conn_config gpio_conn_cfg = {
 	.active_high = true,
 };
 
+struct gpio_ovfl_config {
+	bool enabled;
+	const struct device *gpio_dev;
+	uint8_t pin;
+	bool active_high; /* true for hi, false for lo */
+};
+
+static struct gpio_ovfl_config gpio_ovfl_cfg = {
+	.enabled = false,
+	.gpio_dev = NULL,
+	.pin = 0,
+	.active_high = true,
+};
+
+static struct k_work_delayable gpio_ovfl_trigger_work;
+static struct k_work_delayable gpio_ovfl_reset_work;
+
 /* Count of active connections (for GPIO indicator) */
 static uint8_t active_connection_count = 0;
 
@@ -1126,6 +1143,153 @@ void at_ble_apply_gpio_conn_setting(void)
 	update_gpio_conn_indicator();
 }
 
+/* Turn off GPIO overflow indicator (called after delay) */
+static void gpio_ovfl_reset_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	if (!gpio_ovfl_cfg.enabled || gpio_ovfl_cfg.gpio_dev == NULL) {
+		return;
+	}
+
+	/* Set GPIO to inactive state */
+	bool inactive_state = gpio_ovfl_cfg.active_high ? 0 : 1;
+	gpio_pin_set(gpio_ovfl_cfg.gpio_dev, gpio_ovfl_cfg.pin, inactive_state);
+}
+
+/* Trigger GPIO overflow indicator (called from work queue) */
+static void gpio_ovfl_trigger_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	if (!gpio_ovfl_cfg.enabled || gpio_ovfl_cfg.gpio_dev == NULL) {
+		return;
+	}
+
+	/* Set GPIO to active state */
+	bool active_state = gpio_ovfl_cfg.active_high ? 1 : 0;
+	gpio_pin_set(gpio_ovfl_cfg.gpio_dev, gpio_ovfl_cfg.pin, active_state);
+
+	/* Cancel any pending reset work and schedule a new one (resettable delay) */
+	/* This ensures the LED stays on for at least 1 second, and longer if overflows continue */
+	k_work_cancel_delayable(&gpio_ovfl_reset_work);
+	k_work_schedule(&gpio_ovfl_reset_work, K_SECONDS(1));
+}
+
+/* Apply gpio_ovfl setting from ATS configuration */
+void at_ble_apply_gpio_ovfl_setting(void)
+{
+	char gpio_ovfl_str[16];
+	int ret = at_settings_get_string("gpio_ovfl", gpio_ovfl_str, sizeof(gpio_ovfl_str));
+
+	/* Disable previous configuration if any */
+	if (gpio_ovfl_cfg.enabled && gpio_ovfl_cfg.gpio_dev != NULL) {
+		/* Cancel any pending work */
+		k_work_cancel_delayable(&gpio_ovfl_trigger_work);
+		k_work_cancel_delayable(&gpio_ovfl_reset_work);
+		/* Set pin to inactive state before disabling */
+		bool inactive_state = gpio_ovfl_cfg.active_high ? 0 : 1;
+		gpio_pin_set(gpio_ovfl_cfg.gpio_dev, gpio_ovfl_cfg.pin, inactive_state);
+		gpio_ovfl_cfg.enabled = false;
+		gpio_ovfl_cfg.gpio_dev = NULL;
+	}
+
+	/* Default: disabled */
+	if (ret < 0) {
+		return;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(gpio_ovfl_str, "none") == 0) {
+		return;
+	}
+
+	/* Parse format: <controller>.<pin>|hi|lo */
+	const char *dot_pos = strchr(gpio_ovfl_str, '.');
+	const char *pipe_pos = strchr(gpio_ovfl_str, '|');
+	if (dot_pos == NULL || pipe_pos == NULL || dot_pos >= pipe_pos) {
+		printk("Invalid gpio_ovfl format\n");
+		return;
+	}
+
+	/* Extract controller number */
+	size_t controller_len = (size_t)(dot_pos - gpio_ovfl_str);
+	if (controller_len == 0 || controller_len >= 8) {
+		printk("Invalid gpio_ovfl controller\n");
+		return;
+	}
+	char controller_str[8];
+	memcpy(controller_str, gpio_ovfl_str, controller_len);
+	controller_str[controller_len] = '\0';
+
+	char *endptr;
+	unsigned long controller_num = strtoul(controller_str, &endptr, 10);
+	if (*endptr != '\0' || controller_num >= ARRAY_SIZE(gpio_controllers)) {
+		printk("Invalid gpio_ovfl controller number\n");
+		return;
+	}
+
+	/* Extract pin number */
+	size_t pin_len = (size_t)(pipe_pos - dot_pos - 1);
+	if (pin_len == 0 || pin_len >= 8) {
+		printk("Invalid gpio_ovfl pin\n");
+		return;
+	}
+	char pin_str[8];
+	memcpy(pin_str, dot_pos + 1, pin_len);
+	pin_str[pin_len] = '\0';
+
+	unsigned long pin_num = strtoul(pin_str, &endptr, 10);
+	if (*endptr != '\0' || pin_num > 255) {
+		printk("Invalid gpio_ovfl pin number\n");
+		return;
+	}
+
+	/* Extract polarity */
+	const char *polarity_str = pipe_pos + 1;
+	bool active_high = false;
+	if (strcasecmp(polarity_str, "hi") == 0) {
+		active_high = true;
+	} else if (strcasecmp(polarity_str, "lo") == 0) {
+		active_high = false;
+	} else {
+		printk("Invalid gpio_ovfl polarity (must be hi or lo)\n");
+		return;
+	}
+
+	/* Get GPIO controller device */
+	const struct device *gpio_dev = gpio_controllers[controller_num];
+	if (gpio_dev == NULL || !device_is_ready(gpio_dev)) {
+		printk("GPIO controller %lu not available\n", controller_num);
+		return;
+	}
+
+	/* Configure GPIO pin as output, initially inactive */
+	int err = gpio_pin_configure(gpio_dev, (uint8_t)pin_num, GPIO_OUTPUT_INACTIVE);
+	if (err != 0) {
+		printk("Failed to configure GPIO %lu.%lu (err %d)\n", controller_num, pin_num, err);
+		return;
+	}
+
+	/* Set initial inactive state */
+	bool initial_state = active_high ? 0 : 1;
+	gpio_pin_set(gpio_dev, (uint8_t)pin_num, initial_state);
+
+	/* Store configuration */
+	gpio_ovfl_cfg.enabled = true;
+	gpio_ovfl_cfg.gpio_dev = gpio_dev;
+	gpio_ovfl_cfg.pin = (uint8_t)pin_num;
+	gpio_ovfl_cfg.active_high = active_high;
+}
+
+/* Trigger GPIO overflow indicator (called from UART ISR via work queue) */
+void at_ble_trigger_gpio_ovfl(void)
+{
+	if (gpio_ovfl_cfg.enabled) {
+		k_work_schedule(&gpio_ovfl_trigger_work, K_NO_WAIT);
+	}
+}
+
 /* Parse adv_autostart setting value */
 static int parse_adv_autostart(const char *value, char *adv_type_str, size_t adv_type_str_size, uint32_t *interval_ms)
 {
@@ -1499,8 +1663,13 @@ int at_ble_init(void)
 	/* Apply gattsrd_event setting */
 	at_ble_apply_gattsrd_event_setting();
 
+	/* Initialize GPIO overflow trigger work (before applying setting) */
+	k_work_init_delayable(&gpio_ovfl_trigger_work, gpio_ovfl_trigger_work_handler);
+	k_work_init_delayable(&gpio_ovfl_reset_work, gpio_ovfl_reset_work_handler);
 	/* Apply gpio_conn setting */
 	at_ble_apply_gpio_conn_setting();
+	/* Apply gpio_ovfl setting */
+	at_ble_apply_gpio_ovfl_setting();
 
 	/* Apply VSP peripheral setting (register service if enabled) */
 	at_ble_apply_vsp_periph_setting();
@@ -2437,13 +2606,28 @@ static void vsp_periph_ind_cb(struct bt_conn *conn, struct bt_gatt_indicate_para
 	ARG_UNUSED(err);
 	vsp_periph.indication_in_flight = false;
 	
-	/* Try to read more UART data if there's space in pending_buf */
-	/* This helps prevent UART ring buffer overflow while processing indications */
+	/* Compact buffer first to maximize available space before reading more UART data */
+	/* This matches the behavior of the central write callback for consistent performance */
+	if (vsp_periph.pending_offset > 0 && vsp_periph.pending_offset < vsp_periph.pending_len) {
+		size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
+		memmove(vsp_periph.pending_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], remaining);
+		vsp_periph.pending_len = remaining;
+		vsp_periph.pending_offset = 0;
+	} else if (vsp_periph.pending_offset >= vsp_periph.pending_len) {
+		/* All data was sent - reset buffer */
+		vsp_periph.pending_len = 0;
+		vsp_periph.pending_offset = 0;
+	}
+	
+	/* Read all available UART data that may have arrived while we were sending indication */
+	/* This ensures we don't miss data that arrived during the indication operation */
+	/* Keep reading until ring buffer is empty or our buffer is full */
 	while (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
 		size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
 		size_t new_data = at_uart_get_raw_bytes(
 			&vsp_periph.pending_buf[vsp_periph.pending_len], available);
 		if (new_data == 0) {
+			/* No more data available in ring buffer */
 			break;
 		}
 		vsp_periph.pending_len += new_data;
