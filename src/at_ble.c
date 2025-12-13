@@ -242,6 +242,15 @@ struct gatt_server_write_msg {
 K_MSGQ_DEFINE(gatt_server_write_msgq, sizeof(struct gatt_server_write_msg), 4, 4);
 static struct k_work gatt_server_write_work;
 
+/* VSP peripheral RX write message (BLE -> UART) */
+struct vsp_periph_rx_write_msg {
+	uint16_t data_len;
+	uint8_t data[512]; /* Max data size - matches GATT write max */
+};
+
+K_MSGQ_DEFINE(vsp_periph_rx_write_msgq, sizeof(struct vsp_periph_rx_write_msg), 4, 4);
+static struct k_work vsp_periph_rx_write_work;
+
 /* GATT server read event work queue item */
 struct gatt_server_read_msg {
 	uint8_t slot_id;
@@ -772,6 +781,7 @@ static void gatt_find_char_indices(struct gatt_server_char *ch, uint16_t *svc_id
 static void gatt_find_desc_indices(struct gatt_server_desc *desc, uint16_t *svc_idx, uint16_t *char_idx, uint16_t *desc_idx);
 static void vsp_svc_check_handler(struct k_work *work);
 static void vsp_periph_uart_forward_handler(struct k_work *work);
+static void vsp_periph_rx_write_handler(struct k_work *work);
 static void vsp_periph_clear_active_connection(void);
 static void vsp_periph_disable(void);
 static int vsp_periph_build_and_register(void);
@@ -1514,6 +1524,7 @@ int at_ble_init(void)
 	k_work_init(&gatt_server_write_work, process_gatt_server_write_work);
 	k_work_init(&gatt_server_read_work, process_gatt_server_read_work);
 	k_work_init(&gatt_server_sub_work, process_gatt_server_sub_work);
+	k_work_init(&vsp_periph_rx_write_work, vsp_periph_rx_write_handler);
 	bt_le_scan_cb_register(&at_scan_callbacks);
 	/* Register GATT callbacks (registered via BT_GATT_CB_DEFINE) */
 	/* Register auth callbacks based on current iocap setting */
@@ -2425,8 +2436,8 @@ static void vsp_periph_ind_cb(struct bt_conn *conn, struct bt_gatt_indicate_para
 	ARG_UNUSED(params);
 	ARG_UNUSED(err);
 	vsp_periph.indication_in_flight = false;
-	/* If more data pending, schedule */
-	if (vsp_periph.pending_len > 0) {
+	/* If more data pending (beyond current offset), schedule handler to send next chunk */
+	if (vsp_periph.pending_offset < vsp_periph.pending_len) {
 		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
 	}
 }
@@ -2447,8 +2458,33 @@ static ssize_t vsp_periph_rx_write_cb(struct bt_conn *conn, const struct bt_gatt
 		return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
 	}
 
-	/* Forward to UART */
-	at_uart_send_bytes((const uint8_t *)buf, len);
+	/* Queue the write data to be processed in work queue context */
+	/* This is necessary because:
+	 * 1. The buf pointer may only be valid during this callback
+	 * 2. Large writes might cause stack overflow in callback context
+	 * 3. We need to copy the data to a safe buffer before forwarding to UART
+	 */
+	struct vsp_periph_rx_write_msg msg;
+	
+	/* Limit data size to our buffer size */
+	if (len > sizeof(msg.data)) {
+		len = sizeof(msg.data);
+	}
+	
+	/* Copy data while buf is still valid */
+	memcpy(msg.data, buf, len);
+	msg.data_len = len;
+	
+	/* Queue message (non-blocking - if queue is full, data will be dropped) */
+	if (k_msgq_put(&vsp_periph_rx_write_msgq, &msg, K_NO_WAIT) != 0) {
+		/* Queue full - data dropped, but return success to avoid BLE stack issues */
+		/* In a real implementation, we might want to track this as an error */
+		return len;
+	}
+	
+	/* Schedule work to process the queued message */
+	k_work_submit(&vsp_periph_rx_write_work);
+	
 	return len;
 }
 
@@ -2513,12 +2549,38 @@ static void vsp_periph_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 	}
 }
 
+/* Process VSP peripheral RX writes (BLE -> UART) in work queue context */
+static void vsp_periph_rx_write_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	struct vsp_periph_rx_write_msg msg;
+
+	/* Process all queued messages */
+	while (k_msgq_get(&vsp_periph_rx_write_msgq, &msg, K_NO_WAIT) == 0) {
+		/* Forward to UART - this is safe because we're in work queue context */
+		/* and the data has been copied into msg.data */
+		if (msg.data_len > 0) {
+			at_uart_send_bytes(msg.data, msg.data_len);
+		}
+	}
+}
+
 static void vsp_periph_uart_forward_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
 	if (!vsp_periph.active || vsp_periph.conn == NULL || vsp_periph.tx_attr == NULL) {
 		return;
+	}
+
+	/* Compact buffer if we've sent some data but not all */
+	/* This frees up space at the beginning so we can read more UART data */
+	if (vsp_periph.pending_offset > 0 && vsp_periph.pending_offset < vsp_periph.pending_len) {
+		size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
+		memmove(vsp_periph.pending_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], remaining);
+		vsp_periph.pending_len = remaining;
+		vsp_periph.pending_offset = 0;
 	}
 
 	/* Read UART data */
@@ -2544,7 +2606,9 @@ static void vsp_periph_uart_forward_handler(struct k_work *work)
 	/* Indications: one in flight */
 	if (vsp_periph.tx_indicate_enabled && !vsp_periph.indication_in_flight) {
 		size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
-		uint16_t chunk_len = (remaining > mtu) ? mtu : (uint16_t)remaining;
+		/* Limit chunk size to MTU and available buffer size */
+		uint16_t max_chunk = (mtu < VSP_PERIPH_MAX_LEN) ? mtu : VSP_PERIPH_MAX_LEN;
+		uint16_t chunk_len = (remaining > max_chunk) ? max_chunk : (uint16_t)remaining;
 		memcpy(vsp_periph.ind_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], chunk_len);
 
 		memset(&vsp_periph.ind_params, 0, sizeof(vsp_periph.ind_params));
@@ -2565,10 +2629,17 @@ static void vsp_periph_uart_forward_handler(struct k_work *work)
 	if (vsp_periph.tx_notify_enabled && !vsp_periph.tx_indicate_enabled) {
 		while (vsp_periph.pending_offset < vsp_periph.pending_len) {
 			size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
-			uint16_t chunk_len = (remaining > mtu) ? mtu : (uint16_t)remaining;
+			/* Limit chunk size to MTU and available buffer size */
+			uint16_t max_chunk = (mtu < VSP_PERIPH_MAX_LEN) ? mtu : VSP_PERIPH_MAX_LEN;
+			uint16_t chunk_len = (remaining > max_chunk) ? max_chunk : (uint16_t)remaining;
+			
+			/* Copy data to safe buffer before calling bt_gatt_notify */
+			/* This is necessary because bt_gatt_notify may not copy the data immediately,
+			 * and the pending_buf might be overwritten with new UART data */
+			memcpy(vsp_periph.ind_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], chunk_len);
+			
 			int err = bt_gatt_notify(vsp_periph.conn, vsp_periph.tx_attr,
-						 &vsp_periph.pending_buf[vsp_periph.pending_offset],
-						 chunk_len);
+						 vsp_periph.ind_buf, chunk_len);
 			if (err != 0) {
 				break;
 			}

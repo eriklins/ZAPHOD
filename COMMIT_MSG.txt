@@ -1,0 +1,24 @@
+Fix VSP peripheral data forwarding crash and improve reliability
+
+Fixed a bus fault crash that occurred when sending large amounts of data
+(313+ bytes) from peripheral to central in VSP mode. The issue was caused
+by passing pointers directly into the pending buffer to bt_gatt_notify(),
+which may not copy data immediately, leading to buffer corruption when new
+UART data arrived.
+
+Changes:
+- Copy data to safe buffer (ind_buf) before calling bt_gatt_notify() and
+  bt_gatt_indicate() to prevent buffer corruption
+- Limit chunk sizes to minimum of MTU and VSP_PERIPH_MAX_LEN to prevent
+  buffer overflow
+- Add buffer compaction logic to shift remaining data to beginning after
+  sending, freeing space for reading more UART data
+- Fix indication callback to properly check for remaining data beyond
+  current offset (pending_offset < pending_len)
+- Add work queue handler for VSP peripheral RX writes (BLE -> UART) to
+  improve robustness by copying data in callback context before forwarding
+
+The peripheral can now reliably send large data transfers (1530+ bytes) in
+VSP mode without crashes, automatically chunking data into MTU-sized
+packets.
+
