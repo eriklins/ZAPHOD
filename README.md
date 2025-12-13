@@ -192,6 +192,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
 - **UART Parameters:**
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
+  - `uart_flow` - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: `n`, values: `y|Y|n|N`). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. RTS is asserted (ready to receive) when the buffer has >20% space available, and deasserted (not ready) when the buffer has <20% space available. Requires RTS/CTS pins to be configured in the devicetree overlay.
 
 ### BLE Central Role Commands
 Commands for the central role, where ZAPHOD initiates discovery and connections to other peripherals.

@@ -256,6 +256,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.default_value = "none",
 		.max_len = 16, /* e.g., "9.0|hi" or "1.14|lo" */
 	},
+	{
+		.name = "uart_flow",
+		.default_value = "n",
+		.max_len = 2, /* "y" or "n" + null terminator */
+	},
 };
 
 /* Helper function to find string setting metadata */
@@ -1030,6 +1035,11 @@ int at_settings_set_string(const char *name, const char *value)
 		if (err < 0) {
 			return err;
 		}
+	} else if (strcmp(name, "uart_flow") == 0) {
+		err = validate_bondable_value(value);
+		if (err < 0) {
+			return err;
+		}
 	}
 
 	/* Build full name and save */
@@ -1222,6 +1232,16 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "none|<controller>.<pin>|hi|lo", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	/* Handle uart_flow allowed values */
+	if (strcmp(name, "uart_flow") == 0) {
+		if (buffer_size < 8) { /* "y|Y|n|N" */
+			return -ERANGE;
+		}
+		strncpy(buffer, "y|Y|n|N", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

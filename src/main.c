@@ -627,7 +627,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "adv_autostart") == 0 ||
 					  strcmp(name_buf, "gattsrd_event") == 0 ||
 					  strcmp(name_buf, "gpio_conn") == 0 ||
-					  strcmp(name_buf, "default_phy") == 0);
+					  strcmp(name_buf, "default_phy") == 0 ||
+					  strcmp(name_buf, "uart_flow") == 0);
 
 		/* Check if it's a range query (name?) */
 		if (*name_end == '?') {
@@ -738,6 +739,10 @@ static void at_process_command(const char *cmd)
 				/* If vsp_autoconnect was changed, apply the new setting */
 				if (strcmp(name_buf, "vsp_autoconnect") == 0) {
 					at_ble_apply_vsp_autoconnect();
+				}
+				/* If uart_flow was changed, apply the new setting */
+				if (strcmp(name_buf, "uart_flow") == 0) {
+					at_uart_apply_flow_control_setting();
 				}
 				at_uart_send_line("OK");
 				return;
@@ -5395,6 +5400,9 @@ int main(void)
 			printk("Warning: failed to apply stored UART baud %d\n", (int)stored_baud);
 		}
 	}
+
+	/* Apply persisted UART flow control setting (if stored) */
+	at_uart_apply_flow_control_setting();
 
 	/* Register callback for received command lines */
 	ret = at_uart_register_callback(at_command_callback);

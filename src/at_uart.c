@@ -13,6 +13,7 @@
 #include <zephyr/drivers/uart.h>
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/logging/log.h>
+#include "at_settings.h"
 
 LOG_MODULE_REGISTER(at_uart, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -34,6 +35,9 @@ K_SEM_DEFINE(at_uart_rx_sem, 0, AT_UART_RX_RING_SIZE);
 static at_uart_line_callback_t line_callback;
 static struct k_work at_uart_process_work;
 static struct k_work at_uart_break_work;
+static bool uart_flow_control_enabled = false;
+
+static void at_uart_update_rts(void);
 
 static void at_uart_process_work_handler(struct k_work *work)
 {
@@ -85,6 +89,11 @@ static void at_uart_process_work_handler(struct k_work *work)
 			line_idx = 0;
 		}
 	}
+	
+	/* Update RTS after consuming data from ring buffer */
+	if (uart_flow_control_enabled) {
+		at_uart_update_rts();
+	}
 }
 
 static void at_uart_break_handler(struct k_work *work)
@@ -118,6 +127,11 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 
 	while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
 		if (uart_irq_rx_ready(dev)) {
+			/* Update RTS based on current buffer state BEFORE reading */
+			if (uart_flow_control_enabled) {
+				at_uart_update_rts();
+			}
+			
 			uint8_t buf[16];
 			int rx = uart_fifo_read(dev, buf, sizeof(buf));
 
@@ -130,8 +144,15 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 					LOG_WRN("UART RX buffer overflow, %u bytes lost", rx - written);
 				}
 
+				/* Always update RTS and trigger processing if any data was written */
+				/* Even if there was overflow, we need to process what we have */
 				if (written > 0) {
 					k_sem_give(&at_uart_rx_sem);
+					
+					/* Update RTS signal based on new buffer fill level after writing */
+					if (uart_flow_control_enabled) {
+						at_uart_update_rts();
+					}
 					
 					/* If VSP mode is active, trigger VSP handler directly for low latency */
 					if (at_uart_is_vsp_mode_active()) {
@@ -142,6 +163,16 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 						/* Normal mode: submit work to process the received data */
 					k_work_submit(&at_uart_process_work);
 				}
+				} else if (uart_flow_control_enabled) {
+					/* Even if no data was written (buffer full), update RTS */
+					/* This ensures RTS reflects the current buffer state */
+					at_uart_update_rts();
+					
+					/* Still trigger VSP handler if active to try to drain buffer */
+					if (at_uart_is_vsp_mode_active()) {
+						extern void at_ble_vsp_trigger_uart_forward(void);
+						at_ble_vsp_trigger_uart_forward();
+					}
 				}
 			}
 		}
@@ -399,6 +430,72 @@ size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len)
 		buffer[count++] = ch;
 	}
 
+	/* Update RTS signal after reading data (buffer now has more space) */
+	if (count > 0) {
+		at_uart_update_rts();
+	}
+
 	return count;
+}
+
+/* Apply uart_flow setting from ATS configuration */
+int at_uart_apply_flow_control_setting(void)
+{
+	char flow_str[4];
+	int ret = at_settings_get_string("uart_flow", flow_str, sizeof(flow_str));
+	
+	if (ret < 0) {
+		/* Setting not found - use default (disabled) */
+		uart_flow_control_enabled = false;
+	} else {
+		/* Check if flow control should be enabled */
+		uart_flow_control_enabled = (flow_str[0] == 'y' || flow_str[0] == 'Y');
+	}
+	
+	/* Configure UART with flow control */
+	struct uart_config uart_cfg;
+	ret = uart_config_get(at_uart_dev, &uart_cfg);
+	if (ret != 0) {
+		return ret;
+	}
+	
+	if (uart_flow_control_enabled) {
+		uart_cfg.flow_ctrl = UART_CFG_FLOW_CTRL_RTS_CTS;
+	} else {
+		uart_cfg.flow_ctrl = UART_CFG_FLOW_CTRL_NONE;
+	}
+	
+	ret = uart_configure(at_uart_dev, &uart_cfg);
+	if (ret != 0) {
+		return ret;
+	}
+	
+	/* Set initial RTS state based on buffer fill level */
+	if (uart_flow_control_enabled) {
+		at_uart_update_rts();
+	}
+	
+	return 0;
+}
+
+/* Update RTS signal based on ring buffer fill level */
+static void at_uart_update_rts(void)
+{
+	if (!uart_flow_control_enabled) {
+		return;
+	}
+	
+	/* Get ring buffer size and calculate space available */
+	size_t size = ring_buf_size_get(&at_uart_rx_ring);
+	size_t capacity = AT_UART_RX_RING_SIZE;
+	size_t space = capacity - size;
+	
+	/* Assert RTS (ready to receive) when buffer has >30% space available */
+	/* Deassert RTS (not ready) when buffer has <=30% space available */
+	/* Use 30% threshold for more headroom at high baud rates */
+	/* Multiply first to avoid integer division precision issues */
+	bool rts_assert = (space * 100) > (capacity * 30);
+	
+	uart_line_ctrl_set(at_uart_dev, UART_LINE_CTRL_RTS, rts_assert ? 1 : 0);
 }
 
