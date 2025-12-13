@@ -47,3 +47,36 @@ config ZAPHOD_MAX_GATT_SUBSCRIPTIONS
 
 endmenu
 
+menu "ZAPHOD UART Configuration"
+
+config ZAPHOD_UART_RX_RING_SIZE
+	int "UART RX ring buffer size in bytes"
+	default 1536
+	range 256 8192
+	help
+	  Size of the UART RX ring buffer. This buffer stores incoming UART data
+	  before it is processed. Larger values allow handling bursts of data at
+	  high baud rates, but consume more RAM. The default of 1536 bytes is
+	  suitable for most use cases.
+
+config ZAPHOD_UART_TX_RING_SIZE
+	int "UART TX ring buffer size in bytes"
+	default 2048
+	range 256 8192
+	help
+	  Size of the UART TX ring buffer. This buffer stores outgoing UART data
+	  before it is transmitted. Larger values allow queuing more output data,
+	  but consume more RAM. The default of 2048 bytes is suitable for most
+	  use cases.
+
+config ZAPHOD_UART_LINE_BUFFER_SIZE
+	int "UART line buffer size in bytes"
+	default 1280
+	range 128 4096
+	help
+	  Size of the line buffer used for parsing AT commands. This must be large
+	  enough to hold the longest AT command line. The default of 1280 bytes
+	  is suitable for most use cases.
+
+endmenu
+
