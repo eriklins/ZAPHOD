@@ -1,0 +1,18 @@
+# Copyright (c) 2025 Erik
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  ZAPHOD UART RTS/CTS pin configuration node
+
+compatible: "zaphod,uart-rts-cts"
+
+properties:
+  rts-pin:
+    type: int
+    required: true
+    description: GPIO pin number for RTS (Request To Send) signal
+
+  cts-pin:
+    type: int
+    required: true
+    description: GPIO pin number for CTS (Clear To Send) signal

@@ -300,7 +300,7 @@ static uint8_t vsp_svc_check_slot_id;
 static struct k_work_delayable vsp_uart_forward_work;
 
 /* VSP peripheral (self-hosted service) context */
-#define VSP_PERIPH_MAX_LEN 244
+#define VSP_PERIPH_MAX_LEN 512
 struct vsp_peripheral_ctx {
 	bool setting_enabled;           /* vsp_mode=y */
 	bool registered;                /* service registered with Zephyr */
@@ -2436,6 +2436,19 @@ static void vsp_periph_ind_cb(struct bt_conn *conn, struct bt_gatt_indicate_para
 	ARG_UNUSED(params);
 	ARG_UNUSED(err);
 	vsp_periph.indication_in_flight = false;
+	
+	/* Try to read more UART data if there's space in pending_buf */
+	/* This helps prevent UART ring buffer overflow while processing indications */
+	while (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
+		size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
+		size_t new_data = at_uart_get_raw_bytes(
+			&vsp_periph.pending_buf[vsp_periph.pending_len], available);
+		if (new_data == 0) {
+			break;
+		}
+		vsp_periph.pending_len += new_data;
+	}
+	
 	/* If more data pending (beyond current offset), schedule handler to send next chunk */
 	if (vsp_periph.pending_offset < vsp_periph.pending_len) {
 		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
@@ -2583,11 +2596,16 @@ static void vsp_periph_uart_forward_handler(struct k_work *work)
 		vsp_periph.pending_offset = 0;
 	}
 
-	/* Read UART data */
-	if (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
+	/* Read UART data in a loop until ring buffer is empty or pending_buf is full */
+	/* This ensures we drain the UART ring buffer as fast as possible */
+	while (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
 		size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
 		size_t new_data = at_uart_get_raw_bytes(
 			&vsp_periph.pending_buf[vsp_periph.pending_len], available);
+		if (new_data == 0) {
+			/* No more data available in ring buffer */
+			break;
+		}
 		vsp_periph.pending_len += new_data;
 	}
 
@@ -2607,6 +2625,7 @@ static void vsp_periph_uart_forward_handler(struct k_work *work)
 	if (vsp_periph.tx_indicate_enabled && !vsp_periph.indication_in_flight) {
 		size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
 		/* Limit chunk size to MTU and available buffer size */
+		/* Use MTU directly (already has 3 subtracted above) */
 		uint16_t max_chunk = (mtu < VSP_PERIPH_MAX_LEN) ? mtu : VSP_PERIPH_MAX_LEN;
 		uint16_t chunk_len = (remaining > max_chunk) ? max_chunk : (uint16_t)remaining;
 		memcpy(vsp_periph.ind_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], chunk_len);
@@ -2621,6 +2640,18 @@ static void vsp_periph_uart_forward_handler(struct k_work *work)
 		if (err == 0) {
 			vsp_periph.indication_in_flight = true;
 			vsp_periph.pending_offset += chunk_len;
+			
+			/* After sending indication, try to read more UART data if there's space */
+			/* This prevents the UART ring buffer from filling up while waiting for indication callback */
+			while (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
+				size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
+				size_t new_data = at_uart_get_raw_bytes(
+					&vsp_periph.pending_buf[vsp_periph.pending_len], available);
+				if (new_data == 0) {
+					break;
+				}
+				vsp_periph.pending_len += new_data;
+			}
 		}
 		/* On error, drop the data to avoid blocking */
 	}

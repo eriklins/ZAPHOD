@@ -11,6 +11,8 @@
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/devicetree.h>
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/logging/log.h>
 #include "at_settings.h"
@@ -27,7 +29,18 @@ LOG_MODULE_REGISTER(at_uart, CONFIG_LOG_DEFAULT_LEVEL);
 #define AT_UART_TX_RING_SIZE CONFIG_ZAPHOD_UART_TX_RING_SIZE
 #define AT_UART_LINE_BUFFER_SIZE CONFIG_ZAPHOD_UART_LINE_BUFFER_SIZE
 
+/* RTS/CTS pins from custom devicetree node (if defined) */
+#if DT_NODE_EXISTS(DT_NODELABEL(zaphod_uart0))
+#define AT_UART_RTS_CTS_NODE DT_NODELABEL(zaphod_uart0)
+#define AT_UART_RTS_PIN DT_PROP(AT_UART_RTS_CTS_NODE, rts_pin)
+#define AT_UART_CTS_PIN DT_PROP(AT_UART_RTS_CTS_NODE, cts_pin)
+#else
+#define AT_UART_RTS_PIN 0xFF
+#define AT_UART_CTS_PIN 0xFF
+#endif
+
 static const struct device *const at_uart_dev = DEVICE_DT_GET(AT_UART_NODE);
+static const struct device *const at_uart_gpio_dev = DEVICE_DT_GET(DT_NODELABEL(gpio0));
 RING_BUF_DECLARE(at_uart_rx_ring, AT_UART_RX_RING_SIZE);
 RING_BUF_DECLARE(at_uart_tx_ring, AT_UART_TX_RING_SIZE);
 K_SEM_DEFINE(at_uart_rx_sem, 0, AT_UART_RX_RING_SIZE);
@@ -36,6 +49,7 @@ static at_uart_line_callback_t line_callback;
 static struct k_work at_uart_process_work;
 static struct k_work at_uart_break_work;
 static bool uart_flow_control_enabled = false;
+static bool uart_rts_configured = false;
 
 static void at_uart_update_rts(void);
 
@@ -452,27 +466,54 @@ int at_uart_apply_flow_control_setting(void)
 		uart_flow_control_enabled = (flow_str[0] == 'y' || flow_str[0] == 'Y');
 	}
 	
-	/* Configure UART with flow control */
+	/* Ensure UART flow control is disabled (we control RTS manually via GPIO) */
 	struct uart_config uart_cfg;
 	ret = uart_config_get(at_uart_dev, &uart_cfg);
 	if (ret != 0) {
 		return ret;
 	}
 	
-	if (uart_flow_control_enabled) {
-		uart_cfg.flow_ctrl = UART_CFG_FLOW_CTRL_RTS_CTS;
-	} else {
-		uart_cfg.flow_ctrl = UART_CFG_FLOW_CTRL_NONE;
-	}
-	
+	uart_cfg.flow_ctrl = UART_CFG_FLOW_CTRL_NONE;
 	ret = uart_configure(at_uart_dev, &uart_cfg);
 	if (ret != 0) {
 		return ret;
 	}
 	
-	/* Set initial RTS state based on buffer fill level */
+	/* Configure RTS pin as GPIO output if flow control is enabled */
 	if (uart_flow_control_enabled) {
+		if (AT_UART_RTS_PIN == 0xFF) {
+			/* RTS pin not defined in devicetree - cannot enable flow control */
+			LOG_WRN("RTS pin not defined in devicetree, flow control disabled");
+			uart_flow_control_enabled = false;
+			return -ENOTSUP;
+		}
+		
+		if (!device_is_ready(at_uart_gpio_dev)) {
+			LOG_WRN("GPIO device not ready, flow control disabled");
+			uart_flow_control_enabled = false;
+			return -ENODEV;
+		}
+		
+		/* Configure RTS pin as output, active-low (1 = asserted/ready, 0 = deasserted/not ready) */
+		/* Initially set to asserted (ready to receive) */
+		ret = gpio_pin_configure(at_uart_gpio_dev, AT_UART_RTS_PIN, 
+					   GPIO_OUTPUT_ACTIVE | GPIO_ACTIVE_LOW);
+		if (ret != 0) {
+			LOG_ERR("Failed to configure RTS pin %d: %d", AT_UART_RTS_PIN, ret);
+			uart_flow_control_enabled = false;
+			return ret;
+		}
+		
+		uart_rts_configured = true;
+		
+		/* Set initial RTS state based on buffer fill level */
 		at_uart_update_rts();
+	} else {
+		/* Flow control disabled - deconfigure RTS pin if it was configured */
+		if (uart_rts_configured && AT_UART_RTS_PIN != 0xFF) {
+			gpio_pin_configure(at_uart_gpio_dev, AT_UART_RTS_PIN, GPIO_DISCONNECTED);
+			uart_rts_configured = false;
+		}
 	}
 	
 	return 0;
@@ -481,7 +522,11 @@ int at_uart_apply_flow_control_setting(void)
 /* Update RTS signal based on ring buffer fill level */
 static void at_uart_update_rts(void)
 {
-	if (!uart_flow_control_enabled) {
+	if (!uart_flow_control_enabled || !uart_rts_configured) {
+		return;
+	}
+	
+	if (AT_UART_RTS_PIN == 0xFF) {
 		return;
 	}
 	
@@ -490,12 +535,13 @@ static void at_uart_update_rts(void)
 	size_t capacity = AT_UART_RX_RING_SIZE;
 	size_t space = capacity - size;
 	
-	/* Assert RTS (ready to receive) when buffer has >30% space available */
-	/* Deassert RTS (not ready) when buffer has <=30% space available */
-	/* Use 30% threshold for more headroom at high baud rates */
+	/* Assert RTS (ready to receive) when buffer has >50% space available */
+	/* Deassert RTS (not ready) when buffer has <=50% space available */
+	/* Use 50% threshold to assert RTS earlier and prevent buffer overflow */
 	/* Multiply first to avoid integer division precision issues */
-	bool rts_assert = (space * 100) > (capacity * 30);
+	/* RTS is active-low: GPIO_ACTIVE_LOW means 1 = asserted (ready), 0 = deasserted (not ready) */
+	bool rts_assert = (space * 100) > (capacity * 50);
 	
-	uart_line_ctrl_set(at_uart_dev, UART_LINE_CTRL_RTS, rts_assert ? 1 : 0);
+	gpio_pin_set(at_uart_gpio_dev, AT_UART_RTS_PIN, rts_assert ? 1 : 0);
 }
 
