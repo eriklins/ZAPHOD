@@ -5,6 +5,12 @@
  */
 
 &zephyr_udc0 {
+	/* Disable board's default CDC ACM instance (board_cdc_acm_uart) 
+	 * to prevent second serial port - we only need cdc_acm_uart0 */
+	board_cdc_acm_uart {
+		status = "disabled";
+	};
+
 	cdc_acm_uart0: cdc_acm_uart0 {
 		compatible = "zephyr,cdc-acm-uart";
 		label = "ZAPHOD USB CDC-ACM";
