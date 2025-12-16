@@ -4,6 +4,35 @@ A Zephyr-based AT command interface application for BLE modules.
 
 Version: 0.2.0  <!-- Auto-updated by build_all.sh from src/version.h -->
 
+## Table of Contents
+
+- [Overview](#overview)
+- [AT Commands](#at-commands)
+  - [Basic Commands](#basic-commands)
+  - [BLE Central Role Commands](#ble-central-role-commands)
+     - [Scan Commands](#scan-commands)
+     - [Connect Commands](#connect-commands)
+     - [Connection Parameter Commands](#connection-parameter-commands)
+     - [Pairing Commands](#pairing-commands)
+     - [Bonding Commands](#bonding-commands)
+     - [GATT Client Commands](#gatt-client-commands)
+     - [Virtual Serial Port (VSP) Commands](#virtual-serial-port-vsp-commands)
+  - [BLE Peripheral Role Commands](#ble-peripheral-role-commands)
+     - [Advertising Commands](#advertising-commands)
+     - [Extended Advertising Commands](#extended-advertising-commands)
+     - [GATT Server Commands](#gatt-server-commands)
+  - [GPIO Runtime Commands](#gpio-runtime-commands-non-persistent)
+  - [Asynchronous Events](#asynchronous-events)
+- [Command Format](#command-format)
+- [Usage Example](#usage-example)
+- [Hardware](#hardware)
+  - [Tested Platforms and Boards](#tested-platforms-and-boards)
+- [Project Structure](#project-structure)
+- [Configuration](#configuration)
+- [Building and Flashing](#building-and-flashing)
+- [Architecture](#architecture)
+- [License](#license)
+
 ## Overview
 
 This project implements a Zephyr-based BLE firmware with two primary operating modes:
@@ -46,7 +75,7 @@ Query runtime/device info and supported capabilities.
      - `board` - Returns board identifier
      - `app_ver` - Returns application version (major.minor.patch)
      - `zep_ver` - Returns Zephyr kernel version
-  - BLE-related settings:
+  - BLE-related information:
      - `ble_mac` - Returns BLE MAC address (XXXXXXXXXXXX format, no colons)
      - `phys` - Returns supported PHYs as pipe-separated list (e.g., `1mphy|2mphy|lecoded`)
      - `max_conn` - Returns maximum simultaneous connections (`CONFIG_BT_MAX_CONN`)
@@ -90,6 +119,9 @@ Set or query persistent configuration values (ATS).
   - `sup_timeout` - BLE connection supervision timeout (in units of 10ms, default: 400 = 4000ms, range: 10-3200)
   - `conn_int_min` - BLE connection interval minimum (in units of 1.25ms, default: 24 = 30ms, range: 6-3200, must be <= conn_int_max)
   - `conn_int_max` - BLE connection interval maximum (in units of 1.25ms, default: 40 = 50ms, range: 6-3200, must be >= conn_int_min)
+  - `default_phy` (string) - Default preferred PHY mask for new connections
+     - Values: any combination of `1mphy`, `2mphy`, `lecoded` separated by `|` (e.g., `1mphy|lecoded`)
+     - Default: `1mphy|2mphy|lecoded` (no preference)
 - **BLE Pairing/Bonding Parameters:**
   - `iocap` - BLE I/O capability for pairing (string setting, default: `justworks`, values: `justworks`, `passkey_entry`, `passkey_display`, `passkey_compare`, `out-of-band`, multiple values can be separated by `|`)
      - `justworks` - No input/output capability (Just Works pairing)
@@ -191,18 +223,18 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_conn=9.0|lo` drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
   - `gpio_ovfl` - Drive a GPIO when UART RX buffer overflow is detected (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
-    - `none` - Disabled (no GPIO driven, default)
-    - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high when UART RX buffer overflow is detected
-    - `<controller>.<pin>|lo` - Configure GPIO `<controller>.<pin>` as output, drive low when UART RX buffer overflow is detected
-    - The GPIO is driven to the active state when overflow is detected and remains active for at least 1 second
-    - If another overflow occurs within 1 second, the timer resets and the GPIO stays active for another 1 second
-    - After 1 second with no new overflows, the GPIO returns to the inactive state
-    - Useful for monitoring data loss in VSP mode or high-speed UART transfers
-    - The GPIO controller number corresponds to the devicetree node label (e.g., `gpio0`, `gpio1`, `gpio9`)
-    - Example: `ATS gpio_ovfl=?` returns the current setting
-    - Example: `ATS gpio_ovfl=1.15|hi` drives GPIO controller 1, pin 15 high when overflow is detected, returns to low after 1 second of no overflows
-    - Example: `ATS gpio_ovfl=9.1|lo` drives GPIO controller 9, pin 1 low when overflow is detected, returns to high after 1 second of no overflows
-    - Example: `ATS gpio_ovfl=none` disables the GPIO overflow indicator
+     - `none` - Disabled (no GPIO driven, default)
+     - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high when UART RX buffer overflow is detected
+     - `<controller>.<pin>|lo` - Configure GPIO `<controller>.<pin>` as output, drive low when UART RX buffer overflow is detected
+     - The GPIO is driven to the active state when overflow is detected and remains active for at least 1 second
+     - If another overflow occurs within 1 second, the timer resets and the GPIO stays active for another 1 second
+     - After 1 second with no new overflows, the GPIO returns to the inactive state
+     - Useful for monitoring data loss in VSP mode or high-speed UART transfers
+     - The GPIO controller number corresponds to the devicetree node label (e.g., `gpio0`, `gpio1`, `gpio9`)
+     - Example: `ATS gpio_ovfl=?` returns the current setting
+     - Example: `ATS gpio_ovfl=1.15|hi` drives GPIO controller 1, pin 15 high when overflow is detected, returns to low after 1 second of no overflows
+     - Example: `ATS gpio_ovfl=9.1|lo` drives GPIO controller 9, pin 1 low when overflow is detected, returns to high after 1 second of no overflows
+     - Example: `ATS gpio_ovfl=none` disables the GPIO overflow indicator
 - **UART Parameters:**
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
   - `uart_flow` - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: `n`, values: `y|Y|n|N`). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. RTS is asserted (ready to receive) when the buffer has >20% space available, and deasserted (not ready) when the buffer has <20% space available. Requires RTS/CTS pins to be configured in the devicetree overlay.
@@ -269,9 +301,6 @@ Request updates to connection MTU/PHY and inspect current link parameters.
   - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
   - Example: `AT+REQMTU id=0` requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes
 - `AT+REQPHY id=<slot>,phy=<1mphy|2mphy|lecoded>` - Request PHY update for an active BLE connection
-- ATS `default_phy` (string) - Default preferred PHY mask for new connections
-  - Values: any combination of `1mphy`, `2mphy`, `lecoded` separated by `|` (e.g., `1mphy|lecoded`)
-  - Default: `1mphy|2mphy|lecoded` (no preference)
 
 #### Pairing Commands
 Initiate or respond to security pairing procedures.
@@ -423,6 +452,7 @@ Control the UART-over-BLE virtual serial service behavior in central role.
   - On successful VSP mode activation, sends `VSP_MODE_ACTIVE id=<slot>` asynchronously
   - On connection failure, sends `Could not connect to <addr> (id=<slot> err=<errorcode>)` asynchronously
   - On VSP service/characteristic not found, sends error messages (e.g., `VSP_SVC_NOT_FOUND`, `VSP_TX_NOT_FOUND`, `VSP_RX_NOT_FOUND`)
+  - Example: `AT+VSPCON mac=00112233445566` connects and activates VSP mode if all required characteristics are found
   - **VSP Mode Behavior:**
      - Once active, the UART becomes a transparent link to the BLE characteristics
      - Data received from the TX characteristic is forwarded directly to UART as raw bytes (no formatting)
@@ -433,7 +463,6 @@ Control the UART-over-BLE virtual serial service behavior in central role.
      - VSP mode remains active until the connection is disconnected or the subscription is removed
      - On disconnect or subscription removal, sends `VSP_MODE_INACTIVE id=<slot>,reason=<reason>` asynchronously
     - **UART Break Detection:** If a UART break condition is detected while VSP mode is active, the active VSP connection is automatically disconnected. This provides a way to exit VSP mode by sending a break signal on the UART line.
-  - Example: `AT+VSPCON mac=00112233445566` connects and activates VSP mode if all required characteristics are found
 
 ### BLE Peripheral Role Commands
 Commands for acting as a peripheral: compose advertising data, host services, and manage server-side behavior.
