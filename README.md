@@ -834,192 +834,192 @@ Syntax rules and conventions for composing AT commands and parsing responses.
 2. Send commands terminated with `\r`:
 
 ```
-AT\r
-OK\r
+AT
+OK
 
-AT I name\r
-ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices\r
+AT I name
+ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices
 
-AT I board\r
-BL54L15_DVK\r
+AT I board
+BL54L15_DVK
 
-AT I app_ver\r
-1.0\r
+AT I app_ver
+1.0
 
-AT I zep_ver\r
-4.3.99\r
+AT I zep_ver
+4.3.99
 
-AT I ble_mac\r
-XXXXXXXXXXXX\r
+AT I ble_mac
+XXXXXXXXXXXX
 
-AT I phys\r
-1mphy|2mphy|lecoded\r
+AT I phys
+1mphy|2mphy|lecoded
 
-AT I max_conn\r
-8\r
+AT I max_conn
+8
 
-AT I max_paired\r
-16\r
+AT I max_paired
+16
 
-AT I max_mtu\r
-517\r
+AT I max_mtu
+517
 
-AT+SCAN t=10\r
-OK\r
-ADV: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06] [03:10] [09:FF]\r
-SCN: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06]\r
+AT+SCAN t=10
+OK
+ADV: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06] [03:10] [09:FF]
+SCN: MAC=AABBCCDDEEFF RSSI=-45 NAME="Device Name" DATA=[01:06]
 
-AT+SCAN phy=lecoded\r
-OK\r
+AT+SCAN phy=lecoded
+OK
 
-AT+SCAN t=10,phy=both\r
-OK\r
+AT+SCAN t=10,phy=both
+OK
 
-AT+SCAN t=5,fmt=ext\r
-OK\r
-ADV: MAC=112233445566 RSSI=-58 LEN=12 NAME="Beacon" DATA=[09:42] DS=0 C:1 S:1 D:0 SR:0 E:0 PHY=1M/- INT=16 SID=0\r
+AT+SCAN t=5,fmt=ext
+OK
+ADV: MAC=112233445566 RSSI=-58 LEN=12 NAME="Beacon" DATA=[09:42] DS=0 C:1 S:1 D:0 SR:0 E:0 PHY=1M/- INT=16 SID=0
 
-AT+SCANX\r
-OK\r
+AT+SCANX
+OK
 
-AT+CONNECT mac=00112233445566\r
-OK\r
+AT+CONNECT mac=00112233445566
+OK
 
-AT+CONNECT mac=00112233445566,phy=lecoded\r
-OK\r
+AT+CONNECT mac=00112233445566,phy=lecoded
+OK
 
-AT+SCANFILTER rssi=50\r
-OK\r
+AT+SCANFILTER rssi=50
+OK
 
-AT+SCANFILTER mac=AABBCCDDEEFF\r
-OK\r
+AT+SCANFILTER mac=AABBCCDDEEFF
+OK
 
-AT+SCANFILTER rssi=50,mac=AABBCCDDEEFF\r
-OK\r
+AT+SCANFILTER rssi=50,mac=AABBCCDDEEFF
+OK
 
-AT+SCANFILTER name="MyDevice"\r
-OK\r
+AT+SCANFILTER name="MyDevice"
+OK
 
-AT+SCANFILTER rssi=50,name="MyDevice"\r
-OK\r
+AT+SCANFILTER rssi=50,name="MyDevice"
+OK
 
-AT+SCANFILTER dups=no\r
-OK\r
+AT+SCANFILTER dups=no
+OK
 
-AT+SCANFILTERX\r
-OK\r
+AT+SCANFILTERX
+OK
 
-AT S scan_interval=?\r
-96\r
+AT S scan_interval=?
+96
 
-AT S scan_interval=120\r
-OK\r
+AT S scan_interval=120
+OK
 
-AT S scan_window=?\r
-48\r
+AT S scan_window=?
+48
 
-AT S scan_window=60\r
-OK\r
+AT S scan_window=60
+OK
 
-AT I max_mtu\r
-517\r
+AT I max_mtu
+517
 
-AT S iocap=?\r
-justworks\r
+AT S iocap=?
+justworks
 
-AT S iocap=justworks|passkey_entry|passkey_display\r
-OK\r
+AT S iocap=justworks|passkey_entry|passkey_display
+OK
 
-AT S vsp_svc_uuid=?\r
-569a1101b87f490c92cb11ba5ea5167c\r
+AT S vsp_svc_uuid=?
+569a1101b87f490c92cb11ba5ea5167c
 
-AT S vsp_tx_uuid=?\r
-569a2000b87f490c92cb11ba5ea5167c\r
+AT S vsp_tx_uuid=?
+569a2000b87f490c92cb11ba5ea5167c
 
-AT S vsp_rx_uuid=?\r
-569a2001b87f490c92cb11ba5ea5167c\r
+AT S vsp_rx_uuid=?
+569a2001b87f490c92cb11ba5ea5167c
 
-AT+CONNECT mac=00112233445566\r
-OK\r
-CONNECTED id=0,mac=00112233445566\r
+AT+CONNECT mac=00112233445566
+OK
+CONNECTED id=0,mac=00112233445566
 
-AT+VSPCON mac=00112233445566\r
-OK\r
-CONNECTED id=0,mac=00112233445566\r
-VSP_MODE_ACTIVE id=0\r
-[VSP mode active - UART is now transparent link to BLE characteristics]\r
+AT+VSPCON mac=00112233445566
+OK
+CONNECTED id=0,mac=00112233445566
+VSP_MODE_ACTIVE id=0
+[VSP mode active - UART is now transparent link to BLE characteristics]
 
-AT+REQMTU id=0\r
-OK\r
+AT+REQMTU id=0
+OK
 
-AT+PAIR id=0\r
-OK\r
-PAIRING_SECURITY_CHANGED id=0,mac=00112233445566,level=2\r
-PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes\r
+AT+PAIR id=0
+OK
+PAIRING_SECURITY_CHANGED id=0,mac=00112233445566,level=2
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes
 
-AT S iocap=passkey_entry\r
-OK\r
+AT S iocap=passkey_entry
+OK
 
-AT+PAIR id=0,level=3\r
-OK\r
-PAIRING_PASSKEY_ENTRY id=0,mac=00112233445566\r
-AT+PAIRRESP id=0,passkey=123456\r
-OK\r
-PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes\r
+AT+PAIR id=0,level=3
+OK
+PAIRING_PASSKEY_ENTRY id=0,mac=00112233445566
+AT+PAIRRESP id=0,passkey=123456
+OK
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes
 
-AT+BONDLIST\r
-OK\r
-BOND mac=00112233445566,type=1\r
-BONDLIST count=1\r
+AT+BONDLIST
+OK
+BOND mac=00112233445566,type=1
+BONDLIST count=1
 
-AT+BONDDEL mac=00112233445566\r
-OK\r
+AT+BONDDEL mac=00112233445566
+OK
 
-AT+BONDLIST\r
-OK\r
-BONDLIST count=0\r
+AT+BONDLIST
+OK
+BONDLIST count=0
 
-AT+PAIR id=0\r
-OK\r
-PAIRING_CONFIRM id=0,mac=00112233445566\r
-AT+PAIRRESP id=0,y\r
-OK\r
-PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes\r
+AT+PAIR id=0
+OK
+PAIRING_CONFIRM id=0,mac=00112233445566
+AT+PAIRRESP id=0,y
+OK
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes
 
-AT+HELP\r
-OK\r
-Supported commands:\r
-  AT\r
-  AT Z\r
-  AT I <name>\r
-  AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]\r
-  AT+SCANX\r
-  AT+SCANFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]\r
-  AT+SCANFILTERX\r
-  AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
-  AT+CONNECTX [id=<n>]\r
-  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]\r
-  AT+PAIR id=<n>[,level=2|3|4]\r
-  AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>\r
-  AT+BONDDEL mac=<addr>[,type=0|1]\r
-  AT+BONDLIST\r
-  AT+GATTQUERY id=<n>\r
-  AT+GATTREAD id=<n>,svc=<n>,char=<n>[,desc=<n>][,fmt=hex|asc]\r
-  AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|\"<ascii>\"\r
-  AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]\r
-  AT+GATTSUBX id=<n>,svc=<n>,char=<n>\r
-  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]\r
-  AT+GATTSREG\r
-  AT+HELP\r
+AT+HELP
+OK
+Supported commands:
+  AT
+  AT Z
+  AT I <name>
+  AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]
+  AT+SCANX
+  AT+SCANFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]
+  AT+SCANFILTERX
+  AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]
+  AT+CONNECTX [id=<n>]
+  AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]
+  AT+PAIR id=<n>[,level=2|3|4]
+  AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>
+  AT+BONDDEL mac=<addr>[,type=0|1]
+  AT+BONDLIST
+  AT+GATTQUERY id=<n>
+  AT+GATTREAD id=<n>,svc=<n>,char=<n>[,desc=<n>][,fmt=hex|asc]
+  AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|\"<ascii>\"
+  AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]
+  AT+GATTSUBX id=<n>,svc=<n>,char=<n>
+  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]
+  AT+GATTSREG
+  AT+HELP
 
-AT Z\r
+AT Z
 [Module resets]
 ```
 
 Note: Commands can be entered with or without spaces after "AT":
 - `ATZ` and `AT Z` are equivalent
+- `ATI name` and `AT I name` are equivalent
 - `AT+HELP` and `AT +HELP` are equivalent
-- `ATIname` and `AT I name` are equivalent (case-insensitive)
 
 ## Hardware
 
