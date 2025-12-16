@@ -30,5 +30,11 @@ bool at_uart_is_vsp_mode_active(void);
 /* VSP mode support - get raw bytes from UART ring buffer */
 size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len);
 
+/* Check if USB CDC ACM is being used instead of hardware UART */
+bool at_uart_is_usb_cdc_acm(void);
+
+/* Get the UART device pointer */
+const struct device *at_uart_get_device(void);
+
 #endif /* AT_UART_H__ */
 

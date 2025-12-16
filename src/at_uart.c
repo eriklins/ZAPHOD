@@ -17,12 +17,30 @@
 #include <zephyr/logging/log.h>
 #include "at_settings.h"
 
+/* USB includes - needed for conditional compilation checks */
+#include <zephyr/usb/usbd.h>
+#include <zephyr/usb/usbd_msg.h>
+#include <zephyr/usb/usb_ch9.h>
+
 LOG_MODULE_REGISTER(at_uart, CONFIG_LOG_DEFAULT_LEVEL);
 
+/* Detect USB CDC ACM vs hardware UART */
+/* Check for CDC ACM UART chosen node first (like sample uses DEVICE_DT_GET_ONE) */
+#if DT_NODE_EXISTS(DT_CHOSEN(zephyr_cdc_acm_uart))
+/* USB CDC ACM: use chosen node */
+#define AT_UART_NODE DT_CHOSEN(zephyr_cdc_acm_uart)
+#define AT_UART_IS_USB_CDC_ACM 1
+#elif DT_NODE_EXISTS(DT_NODELABEL(cdc_acm_uart0))
+/* USB CDC ACM: use device node from overlay (fallback) */
+#define AT_UART_NODE DT_NODELABEL(cdc_acm_uart0)
+#define AT_UART_IS_USB_CDC_ACM 1
+#else
+/* Hardware UART: use uart0 alias */
 #define AT_UART_NODE DT_ALIAS(uart0)
-
+#define AT_UART_IS_USB_CDC_ACM 0
 #if !DT_NODE_HAS_STATUS(AT_UART_NODE, okay)
 #error "AT command UART alias (uart0) is not enabled in the devicetree"
+#endif
 #endif
 
 #define AT_UART_RX_RING_SIZE CONFIG_ZAPHOD_UART_RX_RING_SIZE
@@ -39,19 +57,169 @@ LOG_MODULE_REGISTER(at_uart, CONFIG_LOG_DEFAULT_LEVEL);
 #define AT_UART_CTS_PIN 0xFF
 #endif
 
+#if AT_UART_IS_USB_CDC_ACM
+/* USB CDC ACM: use DEVICE_DT_GET_ONE like the sample */
+static const struct device *const at_uart_dev = DEVICE_DT_GET_ONE(zephyr_cdc_acm_uart);
+#else
+/* Hardware UART: use DEVICE_DT_GET */
 static const struct device *const at_uart_dev = DEVICE_DT_GET(AT_UART_NODE);
+#endif
+#if !AT_UART_IS_USB_CDC_ACM
 static const struct device *const at_uart_gpio_dev = DEVICE_DT_GET(DT_NODELABEL(gpio0));
+#endif
 RING_BUF_DECLARE(at_uart_rx_ring, AT_UART_RX_RING_SIZE);
 RING_BUF_DECLARE(at_uart_tx_ring, AT_UART_TX_RING_SIZE);
 K_SEM_DEFINE(at_uart_rx_sem, 0, AT_UART_RX_RING_SIZE);
 
+#if AT_UART_IS_USB_CDC_ACM
+/* Semaphore to wait for DTR signal from host */
+K_SEM_DEFINE(at_usb_dtr_sem, 0, 1);
+
+#ifndef CONFIG_USB_DEVICE_VID
+#define CONFIG_USB_DEVICE_VID 0x2fe3
+#endif
+#ifndef CONFIG_USB_DEVICE_PID
+#define CONFIG_USB_DEVICE_PID 0x0100
+#endif
+#ifndef CONFIG_USB_DEVICE_MANUFACTURER
+#define CONFIG_USB_DEVICE_MANUFACTURER "Ezurio"
+#endif
+#ifndef CONFIG_USB_DEVICE_PRODUCT
+#define CONFIG_USB_DEVICE_PRODUCT "ZAPHOD USB CDC ACM"
+#endif
+
+/* USB device context - must be defined at file scope */
+USBD_DEVICE_DEFINE(at_usbd_ctx, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)),
+		   CONFIG_USB_DEVICE_VID, CONFIG_USB_DEVICE_PID);
+
+/* USB string descriptors */
+USBD_DESC_LANG_DEFINE(at_usbd_lang);
+USBD_DESC_MANUFACTURER_DEFINE(at_usbd_mfr, CONFIG_USB_DEVICE_MANUFACTURER);
+USBD_DESC_PRODUCT_DEFINE(at_usbd_product, CONFIG_USB_DEVICE_PRODUCT);
+
+/* USB configuration descriptor */
+USBD_DESC_CONFIG_DEFINE(at_usbd_fs_cfg_desc, "FS Configuration");
+
+/* USB configuration */
+USBD_CONFIGURATION_DEFINE(at_usbd_fs_config, USB_SCD_SELF_POWERED, 200,
+			  &at_usbd_fs_cfg_desc);
+
+/* USB message callback to handle DTR signal and VBUS */
+static void at_usb_msg_cb(struct usbd_context *const ctx, const struct usbd_msg *msg)
+{
+	if (usbd_can_detect_vbus(ctx)) {
+		if (msg->type == USBD_MSG_VBUS_READY) {
+			if (usbd_enable(ctx)) {
+				LOG_ERR("Failed to enable device support");
+			}
+		}
+
+		if (msg->type == USBD_MSG_VBUS_REMOVED) {
+			if (usbd_disable(ctx)) {
+				LOG_ERR("Failed to disable device support");
+			}
+		}
+	}
+
+	if (msg->type == USBD_MSG_CDC_ACM_CONTROL_LINE_STATE) {
+		uint32_t dtr = 0;
+
+		if (uart_line_ctrl_get(msg->dev, UART_LINE_CTRL_DTR, &dtr) == 0) {
+			if (dtr != 0) {
+				/* DTR is set - give semaphore */
+				k_sem_give(&at_usb_dtr_sem);
+			}
+		}
+	}
+
+	if (msg->type == USBD_MSG_CDC_ACM_LINE_CODING) {
+		/* Line coding changed - can be used for baudrate if needed */
+	}
+}
+
+/* USB device initialization */
+static int at_usb_init_device(void)
+{
+	int err;
+
+	/* Register message callback first (before any other operations) */
+	err = usbd_msg_register_cb(&at_usbd_ctx, at_usb_msg_cb);
+	if (err) {
+		LOG_ERR("Failed to register message callback");
+		return err;
+	}
+
+	/* Add string descriptors */
+	err = usbd_add_descriptor(&at_usbd_ctx, &at_usbd_lang);
+	if (err) {
+		LOG_ERR("Failed to add language descriptor");
+		return err;
+	}
+
+	err = usbd_add_descriptor(&at_usbd_ctx, &at_usbd_mfr);
+	if (err) {
+		LOG_ERR("Failed to add manufacturer descriptor");
+		return err;
+	}
+
+	err = usbd_add_descriptor(&at_usbd_ctx, &at_usbd_product);
+	if (err) {
+		LOG_ERR("Failed to add product descriptor");
+		return err;
+	}
+
+	/* Add configuration */
+	err = usbd_add_configuration(&at_usbd_ctx, USBD_SPEED_FS, &at_usbd_fs_config);
+	if (err) {
+		LOG_ERR("Failed to add configuration");
+		return err;
+	}
+
+	/* Register CDC ACM class */
+	err = usbd_register_all_classes(&at_usbd_ctx, USBD_SPEED_FS, 1, NULL);
+	if (err) {
+		LOG_ERR("Failed to register classes");
+		return err;
+	}
+
+	/* Set device code triple for CDC ACM (0xEF = Miscellaneous, 0x02 = CDC Control, 0x01 = AT Command V.25ter) */
+	usbd_device_set_code_triple(&at_usbd_ctx, USBD_SPEED_FS,
+				    0xEF, 0x02, 0x01);
+
+	/* Initialize USB device */
+	err = usbd_init(&at_usbd_ctx);
+	if (err) {
+		LOG_ERR("Failed to initialize USB device");
+		return err;
+	}
+
+	/* Enable USB device */
+	if (!usbd_can_detect_vbus(&at_usbd_ctx)) {
+		err = usbd_enable(&at_usbd_ctx);
+		if (err) {
+			LOG_ERR("Failed to enable USB device");
+			return err;
+		}
+	}
+
+	return 0;
+}
+#endif
+
 static at_uart_line_callback_t line_callback;
 static struct k_work at_uart_process_work;
+#if !AT_UART_IS_USB_CDC_ACM
 static struct k_work at_uart_break_work;
 static bool uart_flow_control_enabled = false;
 static bool uart_rts_configured = false;
 
 static void at_uart_update_rts(void);
+#endif
+
+/* Minimal echo mode for USB CDC ACM testing */
+#if AT_UART_IS_USB_CDC_ACM
+static bool echo_mode = true;  /* Enable echo by default for testing */
+#endif
 
 static void at_uart_process_work_handler(struct k_work *work)
 {
@@ -104,12 +272,15 @@ static void at_uart_process_work_handler(struct k_work *work)
 		}
 	}
 	
-	/* Update RTS after consuming data from ring buffer */
+	/* Update RTS after consuming data from ring buffer (hardware UART only) */
+#if !AT_UART_IS_USB_CDC_ACM
 	if (uart_flow_control_enabled) {
 		at_uart_update_rts();
 	}
+#endif
 }
 
+#if !AT_UART_IS_USB_CDC_ACM
 static void at_uart_break_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -120,12 +291,19 @@ static void at_uart_break_handler(struct k_work *work)
 	/* Disconnect active VSP connection */
 	at_ble_disconnect_vsp();
 }
+#endif
 
 static void at_uart_isr(const struct device *dev, void *user_data)
 {
+#if !AT_UART_IS_USB_CDC_ACM
 	ARG_UNUSED(user_data);
+#else
+	/* USB CDC ACM: callback doesn't provide user_data */
+	ARG_UNUSED(user_data);
+#endif
 
-	/* Check for UART errors (including break condition) */
+#if !AT_UART_IS_USB_CDC_ACM
+	/* Check for UART errors (including break condition) - hardware UART only */
 	int err = uart_err_check(dev);
 	if (err != 0) {
 		/* Check if break condition is detected */
@@ -138,18 +316,33 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 		}
 		/* Other errors are ignored for now */
 	}
+#endif
 
 	while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
 		if (uart_irq_rx_ready(dev)) {
+#if !AT_UART_IS_USB_CDC_ACM
 			/* Update RTS based on current buffer state BEFORE reading */
 			if (uart_flow_control_enabled) {
 				at_uart_update_rts();
 			}
+#endif
 			
 			uint8_t buf[16];
 			int rx = uart_fifo_read(dev, buf, sizeof(buf));
 
 			if (rx > 0) {
+#if AT_UART_IS_USB_CDC_ACM
+				/* Minimal echo mode: echo back received characters immediately */
+				if (echo_mode) {
+					/* Echo directly to TX ring buffer */
+					for (int i = 0; i < rx; i++) {
+						uint8_t echo_byte = buf[i];
+						ring_buf_put(&at_uart_tx_ring, &echo_byte, 1);
+					}
+					uart_irq_tx_enable(dev);
+				}
+#endif
+				
 				uint32_t written = ring_buf_put(&at_uart_rx_ring, buf, rx);
 
 				if (written < rx) {
@@ -157,16 +350,18 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 					/* In VSP mode, this is critical - data loss occurred */
 					LOG_WRN("UART RX buffer overflow, %u bytes lost", rx - written);
 					
+#if !AT_UART_IS_USB_CDC_ACM
 					/* Trigger GPIO overflow indicator if configured */
 					extern void at_ble_trigger_gpio_ovfl(void);
 					at_ble_trigger_gpio_ovfl();
+#endif
 				}
 
-				/* Always update RTS and trigger processing if any data was written */
-				/* Even if there was overflow, we need to process what we have */
+				/* Always trigger processing if any data was written */
 				if (written > 0) {
 					k_sem_give(&at_uart_rx_sem);
 					
+#if !AT_UART_IS_USB_CDC_ACM
 					/* Update RTS signal based on new buffer fill level after writing */
 					if (uart_flow_control_enabled) {
 						at_uart_update_rts();
@@ -179,9 +374,17 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 						at_ble_vsp_trigger_uart_forward();
 					} else {
 						/* Normal mode: submit work to process the received data */
-					k_work_submit(&at_uart_process_work);
+						k_work_submit(&at_uart_process_work);
+					}
+#else
+					/* USB CDC ACM: submit work to process the received data */
+					if (!echo_mode) {
+						k_work_submit(&at_uart_process_work);
+					}
+#endif
 				}
-				} else if (uart_flow_control_enabled) {
+#if !AT_UART_IS_USB_CDC_ACM
+				else if (uart_flow_control_enabled) {
 					/* Even if no data was written (buffer full), update RTS */
 					/* This ensures RTS reflects the current buffer state */
 					at_uart_update_rts();
@@ -192,6 +395,7 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 						at_ble_vsp_trigger_uart_forward();
 					}
 				}
+#endif
 			}
 		}
 
@@ -223,18 +427,81 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 
 int at_uart_init(void)
 {
+#if AT_UART_IS_USB_CDC_ACM
+	int ret;
+
+	/* Initialize USB device manually (like sample) */
+	ret = at_usb_init_device();
+	if (ret != 0) {
+		LOG_ERR("Failed to initialize USB device");
+		return ret;
+	}
+
+	/* Wait for CDC ACM device to be ready */
+	int wait_count = 0;
+	const int max_wait = 200; /* Wait up to 2 seconds (200 * 10ms) */
+	while (!device_is_ready(at_uart_dev) && wait_count < max_wait) {
+		k_msleep(10);
+		wait_count++;
+	}
+
+	if (!device_is_ready(at_uart_dev)) {
+		LOG_ERR("USB CDC ACM device not ready after %d ms", wait_count * 10);
+		return -ENODEV;
+	}
+
+	/* Check if DTR is already set */
+	uint32_t dtr = 0;
+	if (uart_line_ctrl_get(at_uart_dev, UART_LINE_CTRL_DTR, &dtr) == 0 && dtr != 0) {
+		LOG_INF("USB CDC ACM DTR already set");
+		k_sem_give(&at_usb_dtr_sem);
+	}
+
+	/* Wait for DTR signal from host (via USB message callback) */
+	LOG_INF("Waiting for USB CDC ACM DTR signal...");
+	ret = k_sem_take(&at_usb_dtr_sem, K_SECONDS(5));
+	if (ret != 0) {
+		LOG_WRN("USB CDC ACM: DTR not set after 5 seconds, continuing anyway");
+	} else {
+		LOG_INF("USB CDC ACM DTR signal received");
+	}
+
+	/* Set DCD and DSR (as per sample) - they are optional but help terminal programs recognize connection */
+	ret = uart_line_ctrl_set(at_uart_dev, UART_LINE_CTRL_DCD, 1);
+	if (ret != 0) {
+		LOG_WRN("Failed to set DCD, ret code %d", ret);
+	}
+
+	ret = uart_line_ctrl_set(at_uart_dev, UART_LINE_CTRL_DSR, 1);
+	if (ret != 0) {
+		LOG_WRN("Failed to set DSR, ret code %d", ret);
+	}
+
+	/* Wait 100ms for the host to do all settings (as per sample) */
+	k_msleep(100);
+#else
+	/* Hardware UART: Check if device is ready */
 	if (!device_is_ready(at_uart_dev)) {
 		return -ENODEV;
 	}
+#endif
 
 	ring_buf_reset(&at_uart_rx_ring);
 	ring_buf_reset(&at_uart_tx_ring);
 	line_callback = NULL;
 	k_work_init(&at_uart_process_work, at_uart_process_work_handler);
+#if !AT_UART_IS_USB_CDC_ACM
 	k_work_init(&at_uart_break_work, at_uart_break_handler);
+#endif
+#if AT_UART_IS_USB_CDC_ACM
+	/* USB CDC ACM: use uart_irq_callback_set (no user_data) like sample */
+	uart_irq_callback_set(at_uart_dev, at_uart_isr);
+#else
+	/* Hardware UART: use uart_irq_callback_user_data_set */
 	uart_irq_callback_user_data_set(at_uart_dev, at_uart_isr, NULL);
-	uart_irq_rx_enable(at_uart_dev);
 	uart_irq_err_enable(at_uart_dev);
+#endif
+	uart_irq_rx_enable(at_uart_dev);
 	/* TX interrupt will be enabled when data is queued */
 
 	return 0;
@@ -448,10 +715,12 @@ size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len)
 		buffer[count++] = ch;
 	}
 
-	/* Update RTS signal after reading data (buffer now has more space) */
+	/* Update RTS signal after reading data (buffer now has more space) - hardware UART only */
+#if !AT_UART_IS_USB_CDC_ACM
 	if (count > 0) {
 		at_uart_update_rts();
 	}
+#endif
 
 	return count;
 }
@@ -459,6 +728,10 @@ size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len)
 /* Apply uart_flow setting from ATS configuration */
 int at_uart_apply_flow_control_setting(void)
 {
+#if AT_UART_IS_USB_CDC_ACM
+	/* USB CDC ACM: Flow control is handled automatically by USB stack */
+	return 0;
+#else
 	char flow_str[4];
 	int ret = at_settings_get_string("uart_flow", flow_str, sizeof(flow_str));
 	
@@ -521,9 +794,11 @@ int at_uart_apply_flow_control_setting(void)
 	}
 	
 	return 0;
+#endif
 }
 
-/* Update RTS signal based on ring buffer fill level */
+/* Update RTS signal based on ring buffer fill level (hardware UART only) */
+#if !AT_UART_IS_USB_CDC_ACM
 static void at_uart_update_rts(void)
 {
 	if (!uart_flow_control_enabled || !uart_rts_configured) {
@@ -547,5 +822,16 @@ static void at_uart_update_rts(void)
 	bool rts_assert = (space * 100) > (capacity * 50);
 	
 	gpio_pin_set(at_uart_gpio_dev, AT_UART_RTS_PIN, rts_assert ? 1 : 0);
+}
+#endif
+
+bool at_uart_is_usb_cdc_acm(void)
+{
+	return AT_UART_IS_USB_CDC_ACM != 0;
+}
+
+const struct device *at_uart_get_device(void)
+{
+	return at_uart_dev;
 }
 
