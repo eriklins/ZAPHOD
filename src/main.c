@@ -5421,22 +5421,8 @@ int main(void)
 	at_uart_send_line("OK");
 
 #if defined(CONFIG_USBD_CDC_ACM_CLASS)
-	/* USB CDC ACM test output */
-	if (at_uart_is_usb_cdc_acm()) {
-		/* Wait a bit more to ensure USB is fully ready */
-		k_msleep(500);
-		
-		/* Send test message via direct UART poll out */
-		const struct device *uart_dev = at_uart_get_device();
-		if (uart_dev != NULL && device_is_ready(uart_dev)) {
-			const char *test_msg = "ZAPHOD USB CDC ACM Test - Echo Mode Active\r\n";
-			for (size_t i = 0; i < strlen(test_msg); i++) {
-				uart_poll_out(uart_dev, test_msg[i]);
-				/* Small delay between characters for USB */
-				k_busy_wait(100);
-			}
-		}
-	}
+	/* USB CDC ACM: AT command processing is now active */
+	/* The "OK" message above confirms initialization */
 #endif
 
 	/* Main loop - commands are now processed asynchronously via callback */

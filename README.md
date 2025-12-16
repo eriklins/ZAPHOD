@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.2.0  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.2.1  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 ## Table of Contents
 
@@ -1030,6 +1030,7 @@ Boards on which ZAPHOD has been built and exercised.
 Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
 
 - **Board**: Ezurio BL54L15 DVK (bl54l15_dvk)
+- **Hex file name**: `zaphod_vX.Y.Z_bl54l15_dvk.hex`
 - **SoC**: Nordic nRF54L15 (Application MCU)
 - **UART**: UART0 (mapped to UART30 in devicetree)
   - **TX**: P0.00 (pin 17)
@@ -1043,6 +1044,7 @@ Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
 Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
 
 - **Board**: Ezurio BL652 DVK (bl652_dvk)
+- **Hex file name**: `zaphod_vX.Y.Z_bl652_dvk.hex`
 - **SoC**: Nordic nRF52832
 - **UART**: UART0
   - **TX**: P0.06
@@ -1057,6 +1059,7 @@ Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
 Nordic nRF52833-based DVK; supports coded/2M PHY.
 
 - **Board**: Ezurio BL653 DVK (bl653_dvk)
+- **Hex file name**: `zaphod_vX.Y.Z_bl653_dvk.hex`
 - **SoC**: Nordic nRF52833
 - **UART**: UART0
   - **TX**: P0.06
@@ -1071,6 +1074,7 @@ Nordic nRF52833-based DVK; supports coded/2M PHY.
 Nordic nRF52840-based DVK; supports coded/2M PHY with more resources.
 
 - **Board**: Ezurio BL654 DVK (bl654_dvk)
+- **Hex file name**: `zaphod_vX.Y.Z_bl654_dvk.hex`
 - **SoC**: Nordic nRF52840
 - **UART**: UART0
   - **TX**: P0.06
@@ -1080,6 +1084,19 @@ Nordic nRF52840-based DVK; supports coded/2M PHY with more resources.
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
 
+#### Ezurio BL654 USB Dongle
+Nordic nRF52840-based USB dongle; supports coded/2M PHY with USB CDC ACM interface.
+
+- **Board**: Ezurio BL654 USB (bl654_usb)
+- **Hex file name**: `zaphod_vX.Y.Z_bl654_usb.hex`
+- **SoC**: Nordic nRF52840
+- **Interface**: USB CDC ACM (virtual serial port)
+  - Uses native USB interface (no hardware UART for AT commands)
+  - Enumerates as USB CDC ACM device
+  - VID: 0x2fe3 (Ezurio), PID: 0x0100
+  - Product: "ZAPHOD USB CDC ACM"
+- **Note**: This board uses USB CDC ACM for the AT command interface instead of hardware UART. The USB device enumerates automatically when connected to a host, and DCD/DSR signals are automatically managed.
+
 ## Project Structure
 
 ```
@@ -1088,7 +1105,9 @@ ZAPHOD/
 │   ├── bl54l15_dvk_nrf54l15_cpuapp.overlay  # Devicetree overlay for BL54L15 DVK
 │   ├── bl652_dvk_nrf52832.overlay            # Devicetree overlay for BL652 DVK
 │   ├── bl653_dvk_nrf52833.overlay            # Devicetree overlay for BL653 DVK
-│   └── bl654_dvk_nrf52840.overlay            # Devicetree overlay for BL654 DVK
+│   ├── bl654_dvk_nrf52840.overlay            # Devicetree overlay for BL654 DVK
+│   ├── bl654_usb_nrf52840.conf               # Board config for BL654 USB
+│   └── bl654_usb_nrf52840.overlay             # Devicetree overlay for BL654 USB
 ├── src/
 │   ├── main.c          # Main application and command processing
 │   ├── at_uart.c       # UART driver with interrupt handling
@@ -1163,21 +1182,70 @@ source .venv/bin/activate  # If using venv
 west build -p always -b bl654_dvk myprojects/ZAPHOD
 ```
 
+For BL654 USB Dongle:
+```bash
+cd /path/to/zephyrproject
+source .venv/bin/activate  # If using venv
+west build -p always -b bl654_usb myprojects/ZAPHOD
+```
+
 ### Flash
 How to program the built image onto target hardware.
 
+For most boards (BL54L15 DVK, BL652 DVK, BL653 DVK, BL654 DVK):
 ```bash
 west flash
 ```
 
+#### BL654 USB Dongle - Special Flashing Instructions
+The BL654 USB dongle does not have a built-in SWD debugger and uses a preloaded bootloader instead. Flashing requires `nrfutil` commands rather than `west flash`.
+
+**Prerequisites:**
+- `nrfutil` must be installed
+- The `nrf5sdk-tools` command must be installed within `nrfutil`
+
+**Flashing Steps:**
+
+1. **Build the application** (if not already built):
+   ```bash
+   west build -p always -b bl654_usb myprojects/ZAPHOD
+   ```
+
+2. **Enter bootloader mode:**
+   - Press the RESET button (located in a tiny hole on the logo side of the USB adapter)
+   - The blue LED will start a fade pattern, indicating the bootloader is active
+
+3. **Create a ZIP package for the bootloader:**
+   ```bash
+   nrfutil nrf5sdk-tools pkg generate \
+     --hw-version 52 \
+     --sd-req=0x00 \
+     --application build/zephyr/zephyr.hex \
+     --application-version 1 \
+     zaphod.zip
+   ```
+
+4. **Flash the package via USB serial:**
+   ```bash
+   nrfutil nrf5sdk-tools dfu usb-serial -pkg zaphod.zip -p /dev/tty.usbmodemCD1898E5E1A11
+   ```
+   **Note:** Replace `/dev/tty.usbmodemCD1898E5E1A11` with the actual serial port device for your system:
+   - Linux: `/dev/ttyACM0` (or similar)
+   - Windows: `COMx` (e.g., `COM3`)
+   - macOS: `/dev/tty.usbmodem*` (check with `ls /dev/tty.usbmodem*`)
+
+For more detailed information, see the [Zephyr BL654 USB board documentation](https://docs.zephyrproject.org/latest/boards/ezurio/bl654_usb/doc/bl654_usb.html).
+
 ## Architecture
 
-### Interrupt-Driven UART Reception
-Notes on UART RX design to keep AT parsing responsive under load.
+### Interrupt-Driven UART/USB CDC ACM Reception
+Notes on UART/USB CDC ACM RX design to keep AT parsing responsive under load.
 
-- UART interrupts receive incoming bytes
-- Data is buffered in a ring buffer (512 bytes)
+- **Hardware UART** (default for most boards): UART interrupts receive incoming bytes
+- **USB CDC ACM** (alternative interface on certain platforms, e.g., BL654 USB dongle): USB CDC ACM interrupts receive incoming bytes via virtual serial port
+- Data is buffered in a ring buffer (512 bytes) for both interfaces
 - Work queue is triggered when data arrives
+- The interface type (UART vs USB CDC ACM) is automatically detected at compile time based on the board configuration
 
 ### Work Queue Processing
 Background work offloaded from ISRs to maintain responsiveness.

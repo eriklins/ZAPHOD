@@ -82,6 +82,7 @@ BOARDS=(
     "bl652_dvk"
     "bl653_dvk"
     "bl654_dvk"
+    "bl654_usb"
 )
 
 # Function to extract clean board name for filename

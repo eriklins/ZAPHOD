@@ -216,10 +216,6 @@ static bool uart_rts_configured = false;
 static void at_uart_update_rts(void);
 #endif
 
-/* Minimal echo mode for USB CDC ACM testing */
-#if AT_UART_IS_USB_CDC_ACM
-static bool echo_mode = true;  /* Enable echo by default for testing */
-#endif
 
 static void at_uart_process_work_handler(struct k_work *work)
 {
@@ -331,18 +327,6 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 			int rx = uart_fifo_read(dev, buf, sizeof(buf));
 
 			if (rx > 0) {
-#if AT_UART_IS_USB_CDC_ACM
-				/* Minimal echo mode: echo back received characters immediately */
-				if (echo_mode) {
-					/* Echo directly to TX ring buffer */
-					for (int i = 0; i < rx; i++) {
-						uint8_t echo_byte = buf[i];
-						ring_buf_put(&at_uart_tx_ring, &echo_byte, 1);
-					}
-					uart_irq_tx_enable(dev);
-				}
-#endif
-				
 				uint32_t written = ring_buf_put(&at_uart_rx_ring, buf, rx);
 
 				if (written < rx) {
@@ -377,10 +361,8 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 						k_work_submit(&at_uart_process_work);
 					}
 #else
-					/* USB CDC ACM: submit work to process the received data */
-					if (!echo_mode) {
-						k_work_submit(&at_uart_process_work);
-					}
+					/* USB CDC ACM: submit work to process the received data (AT commands) */
+					k_work_submit(&at_uart_process_work);
 #endif
 				}
 #if !AT_UART_IS_USB_CDC_ACM
