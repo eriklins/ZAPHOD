@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+&nfct {
+	status = "okay";
+};
+
 / {
 	chosen {
 		/* Keep console on default UART (uart0) for AT commands */

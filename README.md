@@ -22,6 +22,7 @@ Version: 0.2.3  <!-- Auto-updated by build_all.sh from src/version.h -->
      - [Extended Advertising Commands](#extended-advertising-commands)
      - [GATT Server Commands](#gatt-server-commands)
   - [GPIO Runtime Commands](#gpio-runtime-commands-non-persistent)
+  - [NFC Tag Emulation Commands](#nfc-tag-emulation-commands)
   - [Asynchronous Events](#asynchronous-events)
 - [Command Format](#command-format)
 - [Usage Example](#usage-example)
@@ -718,6 +719,34 @@ Notes:
 - **BL653 DVK**: gpio0/gpio1
 - **BL654 DVK**: gpio0/gpio1
 
+### NFC Tag Emulation Commands
+Configure and control a simple NFC Type 2 Tag that exposes a single NDEF Text record.
+
+These commands are only available on builds with `CONFIG_ZAPHOD_NFC_T2T=y` and `CONFIG_NFC_T2T_NRFXLIB=y`, on boards that have an NFCT peripheral enabled (e.g., **BL54L15 DVK**, **BL653 DVK**, **BL654 DVK** in this project).
+
+- `AT+NFCADD <text>`
+  - Set the current NFC text payload to `<text>`.
+  - If `<text>` contains spaces, wrap it in double quotes, for example: `AT+NFCADD "Test Hello Universe"`.
+  - The string is copied into an internal buffer and truncated if it exceeds the maximum supported length (currently 128 bytes).
+  - This command only updates the pending payload; you must run `AT+NFCREG` to encode and register it with the NFC library before starting emulation.
+
+- `AT+NFCCLR`
+  - Clear the current NFC payload configuration.
+  - After this, no NDEF record is configured until you call `AT+NFCADD` and `AT+NFCREG` again.
+
+- `AT+NFCREG`
+  - Encode the currently configured text payload into a single NDEF Text record and register it with the NFC Type 2 Tag library.
+  - Returns `OK` on success, `ERROR` if no valid text payload is set or encoding/registration fails.
+
+- `AT+NFCSTART`
+  - Start NFC Type 2 Tag emulation.
+  - If a payload has not yet been registered, this command will first attempt to register the current text payload (equivalent to `AT+NFCREG`).
+  - Once started, bringing a phone or NFC reader into range should trigger the NFC events and the configured text should appear as a text tag on the reader.
+
+- `AT+NFCSTOP`
+  - Stop NFC Type 2 Tag emulation.
+  - Does not clear the registered payload; you can call `AT+NFCSTART` again without re-running `AT+NFCREG` as long as the payload has not been cleared.
+
 
 ### Asynchronous Events
 Unsolicited notifications emitted by the firmware to report link, GATT, VSP, and other status changes.
@@ -1153,6 +1182,13 @@ Tools and environment needed before building/flashing ZAPHOD.
 
 ### Build
 Commands and options to configure and compile the firmware for supported boards.
+
+For NFC-enabled builds (e.g. BL54L15 DVK, BL653 DVK, BL654 DVK), you must point Zephyr to Nordic's nrfxlib NFC module before building:
+```bash
+export NRF_NCS_BASE=/opt/nordic/ncs/v3.1.1
+export ZEPHYR_EXTRA_MODULES="$NRF_NCS_BASE/nrfxlib"
+export ZEPHYR_NRFXLIB_CMAKE_DIR="$NRF_NCS_BASE/nrfxlib"
+```
 
 For BL54L15 DVK:
 ```bash

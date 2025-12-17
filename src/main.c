@@ -37,6 +37,10 @@
 
 #include "version.h"
 
+#if defined(CONFIG_ZAPHOD_NFC_T2T)
+#include "at_nfc.h"
+#endif
+
 
 #define AT_CMD_BUFFER_LEN 1280
 #define AT_GPIO_MAX_CFG 16
@@ -368,6 +372,126 @@ static void at_process_command(const char *cmd)
 		sys_reboot(SYS_REBOOT_COLD);
 		return;
 	}
+
+#if defined(CONFIG_ZAPHOD_NFC_T2T)
+	/* Check for AT+NFCADD: set the NFC text payload.
+	 * Syntax (case-insensitive):
+	 *   AT+NFCADD <text>
+	 * or AT+NFCADD "text with spaces"
+	 */
+	if (strncmp(normalized, "AT+NFCADD", 9) == 0) {
+		const char *param_str = original_cmd;
+
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+NFCADD" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "NFCADD", 6) == 0) {
+				param_str += 6;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Require space before parameters (if parameters are present) */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+NFCADD" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Everything to end-of-line is treated as text, optionally quoted. */
+		const char *text_start = param_str;
+		const char *text_end;
+
+		if (*text_start == '"') {
+			text_start++;
+			text_end = strchr(text_start, '"');
+			if (text_end == NULL) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			/* Unquoted: use up to end of string, trimming trailing whitespace. */
+			text_end = text_start + strlen(text_start);
+			while (text_end > text_start &&
+			       (text_end[-1] == ' ' || text_end[-1] == '\t' ||
+				text_end[-1] == '\r' || text_end[-1] == '\n')) {
+				text_end--;
+			}
+		}
+
+		if (text_end <= text_start) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		size_t text_len = (size_t)(text_end - text_start);
+		if (at_nfc_set_text(text_start, text_len) != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+NFCCLR: clear NFC payload configuration. */
+	if (strcmp(normalized, "AT+NFCCLR") == 0) {
+		if (at_nfc_clear() != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+NFCREG: encode and register current payload. */
+	if (strcmp(normalized, "AT+NFCREG") == 0) {
+		if (at_nfc_register_payload() != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+NFCSTART: start NFC tag emulation. */
+	if (strcmp(normalized, "AT+NFCSTART") == 0) {
+		if (at_nfc_start() != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+NFCSTOP: stop NFC tag emulation. */
+	if (strcmp(normalized, "AT+NFCSTOP") == 0) {
+		if (at_nfc_stop() != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		at_uart_send_line("OK");
+		return;
+	}
+#endif
 
 	/* Check for AT+QUOTE (hidden fortune-cookie easter egg) */
 	if (strcmp(normalized, "AT+QUOTE") == 0) {
@@ -5446,6 +5570,16 @@ int main(void)
 		printk("Failed to initialize BLE (%d)\n", ret);
 		return ret;
 	}
+
+#if defined(CONFIG_ZAPHOD_NFC_T2T)
+	/* Initialize NFC (if enabled for this board). Errors are logged but
+	 * not treated as fatal for the whole application.
+	 */
+	ret = at_nfc_init();
+	if (ret < 0) {
+		printk("Failed to initialize NFC (%d)\n", ret);
+	}
+#endif
 
 	at_uart_send_line("OK");
 

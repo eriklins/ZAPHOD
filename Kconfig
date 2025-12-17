@@ -47,6 +47,27 @@ config ZAPHOD_MAX_GATT_SUBSCRIPTIONS
 
 endmenu
 
+menu "ZAPHOD NFC Configuration"
+
+config ZAPHOD_NFC_T2T
+	bool "Enable NFC Type 2 Tag support controlled via AT commands"
+	depends on SOC_FAMILY_NORDIC_NRF && NFC_T2T_NRFXLIB
+	help
+	  Enable NFC Type 2 Tag emulation support driven by AT commands such as
+	  AT+NFCADD, AT+NFCCLR, AT+NFCREG, AT+NFCSTART, and AT+NFCSTOP. This
+	  requires Nordic's nrfxlib NFC T2T library and the corresponding NDEF
+	  helpers to be available in the Zephyr build.
+
+config NFC_PLATFORM_LOG_LEVEL
+	int "Log level for NFC platform shim"
+	default 3
+	help
+	  Log level used by the NFC platform integration layer. This is used
+	  by the imported Nordic NFC platform implementation (platform.c).
+
+endmenu
+
+
 menu "ZAPHOD UART Configuration"
 
 config ZAPHOD_UART_RX_RING_SIZE
