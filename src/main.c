@@ -26,6 +26,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <soc.h>
+#include <zephyr/random/random.h>
 
 #include "at_uart.h"
 #include "at_ble.h"
@@ -118,7 +119,22 @@ static const struct device *at_gpio_controllers[10] = {
 
 static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
 
-/* Supported PHY information (bitfield) */
+static const char *const at_quotes[] = {
+	"ZAPHOD: Making radios do improbable things since 2025.",
+	"If you can read this, your RF path probably works.",
+	"Somewhere, a PHY is negotiating in your favor.",
+	"BLE: Because wires are for test jigs.",
+	"Unexpected OK is the best kind of OK.",
+	"Behind every failed connection is a missing parameter.",
+	"Every dBm counts. So do your coffee shots.",
+	"PHY says yes, security says no.",
+	"Advertise, connect, disconnect, repeat. It's not a bug, it's discovery.",
+	"Duty cycle low, expectations high.",
+	"If it works over the air, you've already done the hard part.",
+	"Latency is just your packets sightseeing."
+};
+
+#define AT_QUOTE_COUNT (sizeof(at_quotes) / sizeof(at_quotes[0]))
 
 /* Case-insensitive string comparison helper */
 static int strncasecmp_local(const char *s1, const char *s2, size_t n)
@@ -350,6 +366,19 @@ static void at_process_command(const char *cmd)
 	/* Check for ATZ (reset) */
 	if (strcmp(normalized, "ATZ") == 0) {
 		sys_reboot(SYS_REBOOT_COLD);
+		return;
+	}
+
+	/* Check for AT+QUOTE (hidden fortune-cookie easter egg) */
+	if (strcmp(normalized, "AT+QUOTE") == 0) {
+		if (AT_QUOTE_COUNT > 0U) {
+			uint32_t r = sys_rand32_get();
+			size_t idx = (size_t)(r % AT_QUOTE_COUNT);
+
+			at_uart_send_line(at_quotes[idx]);
+		} else {
+			at_uart_send_line("No fortune today.");
+		}
 		return;
 	}
 
