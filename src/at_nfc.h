@@ -15,12 +15,44 @@
 
 int at_nfc_init(void);
 
-/* Set the current text payload for the NFC tag.
- * The string is copied into an internal buffer and truncated if needed.
+/* NFC record types supported by ZAPHOD. */
+enum at_nfc_rec_type {
+	AT_NFC_REC_TYPE_TEXT = 0,
+	AT_NFC_REC_TYPE_URI  = 1,
+};
+
+/* Backwards-compatible helper: clear any existing records and install
+ * a single TEXT record. Kept for compatibility with older code paths,
+ * but new code should prefer at_nfc_add_record()/at_nfc_change_record().
  */
 int at_nfc_set_text(const char *text, size_t len);
 
-/* Clear the current payload (no NDEF records). */
+/* Append a new NFC record of the given type. The payload string is copied
+ * into an internal buffer and truncated if needed. For TEXT records, an
+ * optional 2-character language code can be provided via lang/lang_len;
+ * if lang is NULL or lang_len != 2, the default "en" is used. For URI
+ * records, the lang parameters are ignored. On success, *out_idx receives
+ * the 0-based index of the added record (if out_idx is non-NULL).
+ */
+int at_nfc_add_record(enum at_nfc_rec_type type,
+		      const char *data,
+		      size_t len,
+		      const char *lang,
+		      size_t lang_len,
+		      int *out_idx);
+
+/* Modify an existing NFC record by index. If has_type is non-zero, the
+ * record type is updated to 'type'; otherwise the existing type is kept.
+ * The payload is always replaced with the provided data (truncated if
+ * needed). Returns 0 on success or a negative errno-style value.
+ */
+int at_nfc_change_record(int idx,
+			 int has_type,
+			 enum at_nfc_rec_type type,
+			 const char *data,
+			 size_t len);
+
+/* Clear all current records (no NDEF records). */
 int at_nfc_clear(void);
 
 /* Encode and register the current payload with the NFC T2T library. */
@@ -29,6 +61,11 @@ int at_nfc_register_payload(void);
 /* Start/stop NFC Type 2 Tag emulation. */
 int at_nfc_start(void);
 int at_nfc_stop(void);
+
+/* Apply nfc_event setting from ATS configuration (enable/disable NFC
+ * field/data events on the AT UART).
+ */
+void at_nfc_apply_event_setting(void);
 
 #endif /* AT_NFC_H__ */
 

@@ -374,13 +374,28 @@ static void at_process_command(const char *cmd)
 	}
 
 #if defined(CONFIG_ZAPHOD_NFC_T2T)
-	/* Check for AT+NFCADD: set the NFC text payload.
+	/* Check for AT+NFCADD: append an NFC record.
+	 *
 	 * Syntax (case-insensitive):
 	 *   AT+NFCADD <text>
-	 * or AT+NFCADD "text with spaces"
+	 *   AT+NFCADD "text with spaces"
+	 *   AT+NFCADD type=text,<text>
+	 *   AT+NFCADD type=uri,<uri>
+	 *
+	 * The command appends a new record to the internal NFC record table
+	 * and returns the 0-based index of the added record:
+	 *   OK,id=<n>
 	 */
 	if (strncmp(normalized, "AT+NFCADD", 9) == 0) {
 		const char *param_str = original_cmd;
+		enum at_nfc_rec_type rec_type = AT_NFC_REC_TYPE_TEXT;
+		bool has_type = false;
+		bool has_lang = false;
+		char lang_code[2];
+		const char *text_start;
+		const char *text_end;
+		size_t text_len;
+		int idx;
 
 		/* Skip "AT" (case insensitive) */
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
@@ -416,9 +431,98 @@ static void at_process_command(const char *cmd)
 			param_str++;
 		}
 
-		/* Everything to end-of-line is treated as text, optionally quoted. */
-		const char *text_start = param_str;
-		const char *text_end;
+		/* Optional leading "type=<text|uri>," prefix. If not present,
+		 * we fall back to legacy syntax where everything is TEXT.
+		 */
+		if (strncasecmp_local(param_str, "type=", 5) == 0) {
+			param_str += 5;
+
+			if (strncasecmp_local(param_str, "text", 4) == 0) {
+				rec_type = AT_NFC_REC_TYPE_TEXT;
+				param_str += 4;
+				has_type = true;
+			} else if (strncasecmp_local(param_str, "uri", 3) == 0) {
+				rec_type = AT_NFC_REC_TYPE_URI;
+				param_str += 3;
+				has_type = true;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			/* Skip spaces, then require a comma before the data. */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str != ',') {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			param_str++;
+
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+		}
+
+		/* Optional "lang=\"cc\"," parameter for TEXT records. This can
+		 * be used with or without an explicit type=text (default type
+		 * is TEXT when no type is given).
+		 */
+		if (rec_type == AT_NFC_REC_TYPE_TEXT &&
+		    strncasecmp_local(param_str, "lang=", 5) == 0) {
+			const char *lang_start;
+			const char *lang_end;
+
+			param_str += 5;
+
+			/* Parse 2-character language code, quoted or unquoted. */
+			if (*param_str == '"') {
+				param_str++;
+				lang_start = param_str;
+				lang_end = strchr(lang_start, '"');
+				if (lang_end == NULL || (lang_end - lang_start) != 2) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				lang_code[0] = lang_start[0];
+				lang_code[1] = lang_start[1];
+				param_str = lang_end + 1;
+			} else {
+				lang_start = param_str;
+				lang_end = lang_start;
+				while (*lang_end != '\0' && *lang_end != ',' &&
+				       !isspace((unsigned char)*lang_end)) {
+					lang_end++;
+				}
+				if ((lang_end - lang_start) != 2) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				lang_code[0] = lang_start[0];
+				lang_code[1] = lang_start[1];
+				param_str = lang_end;
+			}
+
+			/* Skip spaces, require comma before payload. */
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str != ',') {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			param_str++;
+
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			has_lang = true;
+		}
+
+		/* Everything to end-of-line is treated as payload, optionally quoted. */
+		text_start = param_str;
 
 		if (*text_start == '"') {
 			text_start++;
@@ -442,13 +546,26 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		size_t text_len = (size_t)(text_end - text_start);
-		if (at_nfc_set_text(text_start, text_len) != 0) {
+		text_len = (size_t)(text_end - text_start);
+
+		/* Legacy behavior: if no explicit type= was given, default to TEXT. */
+		if (!has_type) {
+			rec_type = AT_NFC_REC_TYPE_TEXT;
+		}
+
+		if (at_nfc_add_record(rec_type,
+				      text_start,
+				      text_len,
+				      (has_lang ? lang_code : NULL),
+				      (has_lang ? 2U : 0U),
+				      &idx) != 0) {
 			at_uart_send_line("ERROR");
 			return;
 		}
 
-		at_uart_send_line("OK");
+		char resp[24];
+		snprintf(resp, sizeof(resp), "OK,id=%d", idx);
+		at_uart_send_line(resp);
 		return;
 	}
 
@@ -488,6 +605,168 @@ static void at_process_command(const char *cmd)
 			at_uart_send_line("ERROR");
 			return;
 		}
+		at_uart_send_line("OK");
+		return;
+	}
+
+	/* Check for AT+NFCCHANGE: modify an existing NFC record by index.
+	 *
+	 * Syntax (case-insensitive):
+	 *   AT+NFCCHANGE idx=<n>,<text>
+	 *   AT+NFCCHANGE idx=<n>,"text with spaces"
+	 *   AT+NFCCHANGE idx=<n>,type=<text|uri>,<payload>
+	 *
+	 * If 'type=' is omitted, the existing record type is preserved.
+	 * The payload always replaces the current record data.
+	 */
+	if (strncmp(normalized, "AT+NFCCHANGE", 12) == 0) {
+		const char *param_str = original_cmd;
+		long idx_val;
+		int idx;
+		bool has_type = false;
+		enum at_nfc_rec_type rec_type = AT_NFC_REC_TYPE_TEXT;
+		const char *text_start;
+		const char *text_end;
+		size_t text_len;
+
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+NFCCHANGE" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "NFCCHANGE", 9) == 0) {
+				param_str += 9;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Require space before parameters */
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+NFCCHANGE" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse id=<n> (preferred) or idx=<n> (backwards compatible)
+		 * first (mandatory).
+		 */
+		if (strncasecmp_local(param_str, "id=", 3) == 0) {
+			param_str += 3;
+		} else if (strncasecmp_local(param_str, "idx=", 4) == 0) {
+			param_str += 4;
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		{
+			char *endptr;
+			idx_val = strtol(param_str, &endptr, 10);
+			if (endptr == param_str || idx_val < 0 || idx_val > INT_MAX) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			idx = (int)idx_val;
+			param_str = endptr;
+		}
+
+		/* Skip spaces, expect a comma before the payload and optional type. */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		if (*param_str != ',') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		param_str++;
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Optional "type=<text|uri>," before the payload. */
+		if (strncasecmp_local(param_str, "type=", 5) == 0) {
+			param_str += 5;
+
+			if (strncasecmp_local(param_str, "text", 4) == 0) {
+				rec_type = AT_NFC_REC_TYPE_TEXT;
+				param_str += 4;
+				has_type = true;
+			} else if (strncasecmp_local(param_str, "uri", 3) == 0) {
+				rec_type = AT_NFC_REC_TYPE_URI;
+				param_str += 3;
+				has_type = true;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+			if (*param_str != ',') {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			param_str++;
+
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+		}
+
+		/* Everything to end-of-line is treated as payload, optionally quoted. */
+		text_start = param_str;
+
+		if (*text_start == '"') {
+			text_start++;
+			text_end = strchr(text_start, '"');
+			if (text_end == NULL) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			/* Unquoted: use up to end of string, trimming trailing whitespace. */
+			text_end = text_start + strlen(text_start);
+			while (text_end > text_start &&
+			       (text_end[-1] == ' ' || text_end[-1] == '\t' ||
+				text_end[-1] == '\r' || text_end[-1] == '\n')) {
+				text_end--;
+			}
+		}
+
+		if (text_end <= text_start) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		text_len = (size_t)(text_end - text_start);
+
+		if (at_nfc_change_record(idx,
+					 has_type ? 1 : 0,
+					 rec_type,
+					 text_start,
+					 text_len) != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
 		at_uart_send_line("OK");
 		return;
 	}
@@ -776,7 +1055,8 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "gpio_conn") == 0 ||
 					  strcmp(name_buf, "gpio_ovfl") == 0 ||
 					  strcmp(name_buf, "default_phy") == 0 ||
-					  strcmp(name_buf, "uart_flow") == 0);
+					  strcmp(name_buf, "uart_flow") == 0 ||
+					  strcmp(name_buf, "nfc_event") == 0);
 
 		/* Check if it's a range query (name?) */
 		if (*name_end == '?') {
@@ -897,6 +1177,13 @@ static void at_process_command(const char *cmd)
 				if (strcmp(name_buf, "uart_flow") == 0) {
 					at_uart_apply_flow_control_setting();
 				}
+				/* If nfc_event was changed, apply the new setting (only when NFC is enabled) */
+#if defined(CONFIG_ZAPHOD_NFC_T2T)
+				if (strcmp(name_buf, "nfc_event") == 0) {
+					extern void at_nfc_apply_event_setting(void);
+					at_nfc_apply_event_setting();
+				}
+#endif
 				at_uart_send_line("OK");
 				return;
 			} else {
