@@ -262,6 +262,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.max_len = 16, /* e.g., "9.0|hi" or "1.14|lo" */
 	},
 	{
+		.name = "nfc_event",
+		.default_value = "n",
+		.max_len = 2, /* "y" or "n" + null terminator */
+	},
+	{
 		.name = "uart_flow",
 		.default_value = "n",
 		.max_len = 2, /* "y" or "n" + null terminator */

@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.2.3  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.3.1  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 ## Table of Contents
 
@@ -21,8 +21,8 @@ Version: 0.2.3  <!-- Auto-updated by build_all.sh from src/version.h -->
      - [Advertising Commands](#advertising-commands)
      - [Extended Advertising Commands](#extended-advertising-commands)
      - [GATT Server Commands](#gatt-server-commands)
-  - [GPIO Runtime Commands](#gpio-runtime-commands-non-persistent)
   - [NFC Tag Emulation Commands](#nfc-tag-emulation-commands)
+  - [GPIO Runtime Commands](#gpio-runtime-commands-non-persistent)
   - [Asynchronous Events](#asynchronous-events)
 - [Command Format](#command-format)
 - [Usage Example](#usage-example)
@@ -53,6 +53,7 @@ This project implements a Zephyr-based BLE firmware with two primary operating m
 - Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.
 - UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.
 - GPIO: persistent `ATS gpio_conn` for connection-driven output, `ATS gpio_ovfl` for UART buffer overflow indication, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
+- NFC Type 2 Tag emulation on supported Nordic targets (e.g., BL54L15 DVK, BL653 DVK, BL654 DVK): configurable NDEF payload via AT commands (multiple TEXT/URI records with optional per-record language code) and optional NFC FIELD/DATA events on the AT UART.
 
 Modes at a glance
 - AT Command Mode: issue commands over UART, receive responses/events, use ATS for persistent config.
@@ -213,6 +214,14 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS vsp_autoconnect=001122334455` enables autoconnect with default timeout (30s) and random address type
      - Example: `ATS vsp_autoconnect=001122334455,timeout=60,type=0` enables autoconnect with 60-second timeout and public address type
      - Example: `ATS vsp_autoconnect=001122334455,timeout=0` enables autoconnect with infinite scanning (no timeout)
+- **NFC Parameters:**
+  - `nfc_event` - Enable/disable NFC asynchronous events on the AT UART (string setting, default: `n`, values: `y|Y|n|N`)
+     - `y` or `Y` - Enable NFC events (sent when an NFC reader field is detected, removed, or the NDEF payload is read)
+     - `n` or `N` - Disable NFC events (default)
+     - When enabled, `NFC FIELD_ON`, `NFC DATA_READ`, `NFC FIELD_OFF`, and `NFC STOPPED` events are emitted as the NFC field and tag interactions occur
+     - Example: `ATS nfc_event=?` returns the current setting
+     - Example: `ATS nfc_event=y` enables NFC events
+     - Example: `ATS nfc_event=n` disables NFC events
 - **GPIO Parameters:**
   - `gpio_conn` - Drive a GPIO based on connection activity (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
      - `none` - Disabled (no GPIO driven, default)
@@ -701,6 +710,46 @@ Compose and register services/characteristics/descriptors hosted by ZAPHOD, and 
   - Example: `AT+GATTSUPD svc=0,char=0,data=010203` - Update characteristic 0 in service 0 with hex data
   - Example: `AT+GATTSUPD svc=0,char=0,fmt=asc,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
 
+### NFC Tag Emulation Commands
+Configure and control a simple NFC Type 2 Tag that exposes a single NDEF Text record.
+
+These commands are only available on builds with `CONFIG_ZAPHOD_NFC_T2T=y` and `CONFIG_NFC_T2T_NRFXLIB=y`, on boards that have an NFCT peripheral enabled (e.g., **BL54L15 DVK**, **BL653 DVK**, **BL654 DVK** in this project).
+
+- `AT+NFCADD <text>`
+- `AT+NFCADD "text with spaces"`
+- `AT+NFCADD type=<text|uri>[,lang="<cc>"],<payload>`
+  - Append a new NFC record to the internal NDEF message.
+  - If `<payload>` contains spaces, wrap it in double quotes, for example: `AT+NFCADD "Test Hello Universe"` or `AT+NFCADD type=uri,"https://example.com"`.
+  - `type=text` (default if omitted) creates a well-known TEXT record; `type=uri` creates a well-known URI record.
+  - For TEXT records, an optional `lang="<cc>"` parameter can be supplied (only when `type=text` is used) to set a two-character language code (for example, `lang="en"`, `lang="de"`). If `lang=` is omitted, `"en"` is used by default.
+  - The string is copied into an internal buffer and truncated if it exceeds the maximum supported length (currently 128 bytes per record).
+  - Returns `OK,id=<n>` where `<n>` is the 0-based index of the added record; this index can be used with `AT+NFCCHANGE`.
+  - This command only updates the pending records; you must run `AT+NFCREG` to encode and register them with the NFC library before starting emulation.
+
+- `AT+NFCCHANGE id=<n>,<payload>`
+- `AT+NFCCHANGE id=<n>,type=<text|uri>,<payload>`
+  - Modify an existing NFC record by index (0-based index as returned by `AT+NFCADD`).
+  - If `type=` is provided, the record type is updated to `text` or `uri`; otherwise the existing type is preserved and only the payload is replaced.
+  - The `<payload>` syntax is the same as for `AT+NFCADD` (quoted or unquoted string).
+  - Returns `OK` on success, `ERROR` if the index is out of range or invalid.
+
+- `AT+NFCCLR`
+  - Clear all current NFC records and payload configuration.
+  - After this, no NDEF records are configured until you call `AT+NFCADD` (optionally multiple times) and `AT+NFCREG` again.
+
+- `AT+NFCREG`
+  - Encode the currently configured record set (one or more TEXT/URI records) into an NDEF message and register it with the NFC Type 2 Tag library.
+  - Returns `OK` on success, `ERROR` if no records are configured or encoding/registration fails.
+
+- `AT+NFCSTART`
+  - Start NFC Type 2 Tag emulation.
+  - If a payload has not yet been registered, this command will first attempt to register the current record set (equivalent to `AT+NFCREG`).
+  - Once started, bringing a phone or NFC reader into range should trigger the NFC events and the configured records should be visible to the reader.
+
+- `AT+NFCSTOP`
+  - Stop NFC Type 2 Tag emulation.
+  - Does not clear the registered payload; you can call `AT+NFCSTART` again without re-running `AT+NFCREG` as long as the records have not been cleared.
+
 ### GPIO Runtime Commands (non-persistent)
 Configure and query GPIOs at runtime without touching persistent ATS settings.
 
@@ -718,35 +767,6 @@ Notes:
 - **BL652 DVK**: gpio0/gpio1
 - **BL653 DVK**: gpio0/gpio1
 - **BL654 DVK**: gpio0/gpio1
-
-### NFC Tag Emulation Commands
-Configure and control a simple NFC Type 2 Tag that exposes a single NDEF Text record.
-
-These commands are only available on builds with `CONFIG_ZAPHOD_NFC_T2T=y` and `CONFIG_NFC_T2T_NRFXLIB=y`, on boards that have an NFCT peripheral enabled (e.g., **BL54L15 DVK**, **BL653 DVK**, **BL654 DVK** in this project).
-
-- `AT+NFCADD <text>`
-  - Set the current NFC text payload to `<text>`.
-  - If `<text>` contains spaces, wrap it in double quotes, for example: `AT+NFCADD "Test Hello Universe"`.
-  - The string is copied into an internal buffer and truncated if it exceeds the maximum supported length (currently 128 bytes).
-  - This command only updates the pending payload; you must run `AT+NFCREG` to encode and register it with the NFC library before starting emulation.
-
-- `AT+NFCCLR`
-  - Clear the current NFC payload configuration.
-  - After this, no NDEF record is configured until you call `AT+NFCADD` and `AT+NFCREG` again.
-
-- `AT+NFCREG`
-  - Encode the currently configured text payload into a single NDEF Text record and register it with the NFC Type 2 Tag library.
-  - Returns `OK` on success, `ERROR` if no valid text payload is set or encoding/registration fails.
-
-- `AT+NFCSTART`
-  - Start NFC Type 2 Tag emulation.
-  - If a payload has not yet been registered, this command will first attempt to register the current text payload (equivalent to `AT+NFCREG`).
-  - Once started, bringing a phone or NFC reader into range should trigger the NFC events and the configured text should appear as a text tag on the reader.
-
-- `AT+NFCSTOP`
-  - Stop NFC Type 2 Tag emulation.
-  - Does not clear the registered payload; you can call `AT+NFCSTART` again without re-running `AT+NFCREG` as long as the payload has not been cleared.
-
 
 ### Asynchronous Events
 Unsolicited notifications emitted by the firmware to report link, GATT, VSP, and other status changes.
@@ -840,6 +860,16 @@ Indications of VSP mode changes and data-path activity.
 Interrupts based on GPIO pin change.
 
 - `GPIOINT <ctrl>.<pin>=hi|lo` - GPIO input interrupt event triggered on configured edge(s)
+
+#### NFC Events
+NFC tag field and read activity when NFC Type 2 Tag emulation is enabled.
+
+- `NFC FIELD_ON` - NFC polling device field detected and the tag has been selected
+- `NFC DATA_READ` - The polling device has read the registered NDEF payload
+- `NFC FIELD_OFF` - External NFC field has been removed
+- `NFC STOPPED` - NFC emulation has been stopped
+
+These events are only emitted when the `nfc_event` setting is enabled (`ATS nfc_event=y`); by default they are suppressed.
 
 ### Command Format
 Syntax rules and conventions for composing AT commands and parsing responses.

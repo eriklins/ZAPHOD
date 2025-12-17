@@ -63,6 +63,16 @@ HEX_SOURCE="build/zephyr/zephyr.hex"
 PROJECT_ROOT="$ZEPHYR_ROOT/$PROJECT_DIR"
 README_FILE="${PROJECT_ROOT}/README.md"
 
+# Configure Nordic nrfxlib NFC module path for NFC-enabled builds.
+# This is safe for all boards: on builds that do not enable NFC
+# (CONFIG_ZAPHOD_NFC_T2T=n), nrfxlib NFC is not pulled into the app.
+if [ -z "$NRF_NCS_BASE" ]; then
+    NRF_NCS_BASE="/opt/nordic/ncs/v3.1.1"
+fi
+export NRF_NCS_BASE
+export ZEPHYR_EXTRA_MODULES="$NRF_NCS_BASE/nrfxlib"
+export ZEPHYR_NRFXLIB_CMAKE_DIR="$NRF_NCS_BASE/nrfxlib"
+
 # Update README.md version if it exists
 if [ -f "$README_FILE" ]; then
     if [[ "$OSTYPE" == "darwin"* ]]; then

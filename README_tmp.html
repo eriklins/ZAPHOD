@@ -1,0 +1,2073 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>README.md</title>
+<meta http-equiv="Content-type" content="text/html;charset=UTF-8">
+
+<style>
+/* https://github.com/microsoft/vscode/blob/master/extensions/markdown-language-features/media/markdown.css */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+body {
+	font-family: var(--vscode-markdown-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", "Ubuntu", "Droid Sans", sans-serif);
+	font-size: var(--vscode-markdown-font-size, 14px);
+	padding: 0 26px;
+	line-height: var(--vscode-markdown-line-height, 22px);
+	word-wrap: break-word;
+}
+
+#code-csp-warning {
+	position: fixed;
+	top: 0;
+	right: 0;
+	color: white;
+	margin: 16px;
+	text-align: center;
+	font-size: 12px;
+	font-family: sans-serif;
+	background-color:#444444;
+	cursor: pointer;
+	padding: 6px;
+	box-shadow: 1px 1px 1px rgba(0,0,0,.25);
+}
+
+#code-csp-warning:hover {
+	text-decoration: none;
+	background-color:#007acc;
+	box-shadow: 2px 2px 2px rgba(0,0,0,.25);
+}
+
+body.scrollBeyondLastLine {
+	margin-bottom: calc(100vh - 22px);
+}
+
+body.showEditorSelection .code-line {
+	position: relative;
+}
+
+body.showEditorSelection .code-active-line:before,
+body.showEditorSelection .code-line:hover:before {
+	content: "";
+	display: block;
+	position: absolute;
+	top: 0;
+	left: -12px;
+	height: 100%;
+}
+
+body.showEditorSelection li.code-active-line:before,
+body.showEditorSelection li.code-line:hover:before {
+	left: -30px;
+}
+
+.vscode-light.showEditorSelection .code-active-line:before {
+	border-left: 3px solid rgba(0, 0, 0, 0.15);
+}
+
+.vscode-light.showEditorSelection .code-line:hover:before {
+	border-left: 3px solid rgba(0, 0, 0, 0.40);
+}
+
+.vscode-light.showEditorSelection .code-line .code-line:hover:before {
+	border-left: none;
+}
+
+.vscode-dark.showEditorSelection .code-active-line:before {
+	border-left: 3px solid rgba(255, 255, 255, 0.4);
+}
+
+.vscode-dark.showEditorSelection .code-line:hover:before {
+	border-left: 3px solid rgba(255, 255, 255, 0.60);
+}
+
+.vscode-dark.showEditorSelection .code-line .code-line:hover:before {
+	border-left: none;
+}
+
+.vscode-high-contrast.showEditorSelection .code-active-line:before {
+	border-left: 3px solid rgba(255, 160, 0, 0.7);
+}
+
+.vscode-high-contrast.showEditorSelection .code-line:hover:before {
+	border-left: 3px solid rgba(255, 160, 0, 1);
+}
+
+.vscode-high-contrast.showEditorSelection .code-line .code-line:hover:before {
+	border-left: none;
+}
+
+img {
+	max-width: 100%;
+	max-height: 100%;
+}
+
+a {
+	text-decoration: none;
+}
+
+a:hover {
+	text-decoration: underline;
+}
+
+a:focus,
+input:focus,
+select:focus,
+textarea:focus {
+	outline: 1px solid -webkit-focus-ring-color;
+	outline-offset: -1px;
+}
+
+hr {
+	border: 0;
+	height: 2px;
+	border-bottom: 2px solid;
+}
+
+h1 {
+	padding-bottom: 0.3em;
+	line-height: 1.2;
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+}
+
+h1, h2, h3 {
+	font-weight: normal;
+}
+
+table {
+	border-collapse: collapse;
+}
+
+table > thead > tr > th {
+	text-align: left;
+	border-bottom: 1px solid;
+}
+
+table > thead > tr > th,
+table > thead > tr > td,
+table > tbody > tr > th,
+table > tbody > tr > td {
+	padding: 5px 10px;
+}
+
+table > tbody > tr + tr > td {
+	border-top: 1px solid;
+}
+
+blockquote {
+	margin: 0 7px 0 5px;
+	padding: 0 16px 0 10px;
+	border-left-width: 5px;
+	border-left-style: solid;
+}
+
+code {
+	font-family: Menlo, Monaco, Consolas, "Droid Sans Mono", "Courier New", monospace, "Droid Sans Fallback";
+	font-size: 1em;
+	line-height: 1.357em;
+}
+
+body.wordWrap pre {
+	white-space: pre-wrap;
+}
+
+pre:not(.hljs),
+pre.hljs code > div {
+	padding: 16px;
+	border-radius: 3px;
+	overflow: auto;
+}
+
+pre code {
+	color: var(--vscode-editor-foreground);
+	tab-size: 4;
+}
+
+/** Theming */
+
+.vscode-light pre {
+	background-color: rgba(220, 220, 220, 0.4);
+}
+
+.vscode-dark pre {
+	background-color: rgba(10, 10, 10, 0.4);
+}
+
+.vscode-high-contrast pre {
+	background-color: rgb(0, 0, 0);
+}
+
+.vscode-high-contrast h1 {
+	border-color: rgb(0, 0, 0);
+}
+
+.vscode-light table > thead > tr > th {
+	border-color: rgba(0, 0, 0, 0.69);
+}
+
+.vscode-dark table > thead > tr > th {
+	border-color: rgba(255, 255, 255, 0.69);
+}
+
+.vscode-light h1,
+.vscode-light hr,
+.vscode-light table > tbody > tr + tr > td {
+	border-color: rgba(0, 0, 0, 0.18);
+}
+
+.vscode-dark h1,
+.vscode-dark hr,
+.vscode-dark table > tbody > tr + tr > td {
+	border-color: rgba(255, 255, 255, 0.18);
+}
+
+</style>
+
+<style>
+/* Tomorrow Theme */
+/* http://jmblog.github.com/color-themes-for-google-code-highlightjs */
+/* Original theme - https://github.com/chriskempson/tomorrow-theme */
+
+/* Tomorrow Comment */
+.hljs-comment,
+.hljs-quote {
+	color: #8e908c;
+}
+
+/* Tomorrow Red */
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-regexp,
+.hljs-deletion {
+	color: #c82829;
+}
+
+/* Tomorrow Orange */
+.hljs-number,
+.hljs-built_in,
+.hljs-builtin-name,
+.hljs-literal,
+.hljs-type,
+.hljs-params,
+.hljs-meta,
+.hljs-link {
+	color: #f5871f;
+}
+
+/* Tomorrow Yellow */
+.hljs-attribute {
+	color: #eab700;
+}
+
+/* Tomorrow Green */
+.hljs-string,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition {
+	color: #718c00;
+}
+
+/* Tomorrow Blue */
+.hljs-title,
+.hljs-section {
+	color: #4271ae;
+}
+
+/* Tomorrow Purple */
+.hljs-keyword,
+.hljs-selector-tag {
+	color: #8959a8;
+}
+
+.hljs {
+	display: block;
+	overflow-x: auto;
+	color: #4d4d4c;
+	padding: 0.5em;
+}
+
+.hljs-emphasis {
+	font-style: italic;
+}
+
+.hljs-strong {
+	font-weight: bold;
+}
+</style>
+
+<style>
+/*
+ * Markdown PDF CSS
+ */
+
+ body {
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", "Ubuntu", "Droid Sans", sans-serif, "Meiryo";
+	padding: 0 12px;
+}
+
+pre {
+	background-color: #f8f8f8;
+	border: 1px solid #cccccc;
+	border-radius: 3px;
+	overflow-x: auto;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+}
+
+pre:not(.hljs) {
+	padding: 23px;
+	line-height: 19px;
+}
+
+blockquote {
+	background: rgba(127, 127, 127, 0.1);
+	border-color: rgba(0, 122, 204, 0.5);
+}
+
+.emoji {
+	height: 1.4em;
+}
+
+code {
+	font-size: 14px;
+	line-height: 19px;
+}
+
+/* for inline code */
+:not(pre):not(.hljs) > code {
+	color: #C9AE75; /* Change the old color so it seems less like an error */
+	font-size: inherit;
+}
+
+/* Page Break : use <div class="page"/> to insert page break
+-------------------------------------------------------- */
+.page {
+	page-break-after: always;
+}
+
+</style>
+
+<script src="https://unpkg.com/mermaid/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast')
+          ? 'dark'
+          : 'default'
+    });
+  </script>
+<h1 id="zaphod--zephyr-at-protocol-for-host-to-radio-operations--devices">ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations &amp; Devices</h1>
+<p>A Zephyr-based AT command interface application for BLE modules.</p>
+<p>Version: 0.3.1  <!-- Auto-updated by build_all.sh from src/version.h --></p>
+<h2 id="table-of-contents">Table of Contents</h2>
+<ul>
+<li><a href="#overview">Overview</a></li>
+<li><a href="#at-commands">AT Commands</a>
+<ul>
+<li><a href="#basic-commands">Basic Commands</a></li>
+<li><a href="#ble-central-role-commands">BLE Central Role Commands</a>
+<ul>
+<li><a href="#scan-commands">Scan Commands</a></li>
+<li><a href="#connect-commands">Connect Commands</a></li>
+<li><a href="#connection-parameter-commands">Connection Parameter Commands</a></li>
+<li><a href="#pairing-commands">Pairing Commands</a></li>
+<li><a href="#bonding-commands">Bonding Commands</a></li>
+<li><a href="#gatt-client-commands">GATT Client Commands</a></li>
+<li><a href="#virtual-serial-port-vsp-commands">Virtual Serial Port (VSP) Commands</a></li>
+</ul>
+</li>
+<li><a href="#ble-peripheral-role-commands">BLE Peripheral Role Commands</a>
+<ul>
+<li><a href="#advertising-commands">Advertising Commands</a></li>
+<li><a href="#extended-advertising-commands">Extended Advertising Commands</a></li>
+<li><a href="#gatt-server-commands">GATT Server Commands</a></li>
+</ul>
+</li>
+<li><a href="#nfc-tag-emulation-commands">NFC Tag Emulation Commands</a></li>
+<li><a href="#gpio-runtime-commands-non-persistent">GPIO Runtime Commands</a></li>
+<li><a href="#asynchronous-events">Asynchronous Events</a></li>
+</ul>
+</li>
+<li><a href="#command-format">Command Format</a></li>
+<li><a href="#usage-example">Usage Example</a></li>
+<li><a href="#hardware">Hardware</a>
+<ul>
+<li><a href="#tested-platforms-and-boards">Tested Platforms and Boards</a></li>
+</ul>
+</li>
+<li><a href="#project-structure">Project Structure</a></li>
+<li><a href="#configuration">Configuration</a></li>
+<li><a href="#building-and-flashing">Building and Flashing</a></li>
+<li><a href="#architecture">Architecture</a></li>
+<li><a href="#license">License</a></li>
+</ul>
+<h2 id="overview">Overview</h2>
+<p>This project implements a Zephyr-based BLE firmware with two primary operating modes:</p>
+<ul>
+<li><strong>AT Command Mode (default):</strong> A rich AT command interface over UART for configuration, control, and event reporting. Commands cover scanning/connecting, GATT client/server operations, advertising data management, bonding and security, PHY requests, GPIO-driven connection indicator, and more. The design is interrupt-driven with work queues to keep the UART responsive even while BLE procedures run.</li>
+<li><strong>VSP (Virtual Serial Port) Mode:</strong> A transparent UART-over-BLE data path using a configurable VSP service/characteristics. VSP works in both roles:
+<ul>
+<li><strong>Central VSP:</strong> The device connects to a peer hosting the VSP service; UART data is bridged to/from the peer’s VSP RX/TX characteristics (notifications/indications for TX, writes for RX).</li>
+<li><strong>Peripheral VSP:</strong> The device hosts the VSP service itself (UUIDs configurable via ATS). Peers subscribe to TX (notify/indicate/read) and write to RX; UART traffic is bridged both directions.</li>
+</ul>
+</li>
+</ul>
+<p><strong>Key capabilities:</strong></p>
+<ul>
+<li>BLE central &amp; peripheral roles with concurrent connections.</li>
+<li>GATT client: discover, read, write, subscribe (notify/indicate), MTU exchange.</li>
+<li>GATT server: dynamic services/characteristics, CCC handling, read/write events, configurable VSP hosting, configurable TX properties (<code>rd|not|ind</code>) and write mode preference.</li>
+<li>ATS settings: persistent configuration for advertising, scanning, PHY, security, VSP UUIDs/props, GPIO connection indicator, and more.</li>
+<li>VSP autoconnect: automatically scan and connect to a configured VSP server on boot, with automatic reconnection after disconnects.</li>
+<li>Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.</li>
+<li>UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.</li>
+<li>GPIO: persistent <code>ATS gpio_conn</code> for connection-driven output, <code>ATS gpio_ovfl</code> for UART buffer overflow indication, plus runtime <code>AT+GPIOCFG/GET/SET</code> for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return <code>ERROR</code> on this platform.</li>
+<li>NFC Type 2 Tag emulation on supported Nordic targets (e.g., BL54L15 DVK, BL653 DVK, BL654 DVK): configurable NDEF payload via AT commands (multiple TEXT/URI records with optional per-record language code) and optional NFC FIELD/DATA events on the AT UART.</li>
+</ul>
+<p>Modes at a glance</p>
+<ul>
+<li>AT Command Mode: issue commands over UART, receive responses/events, use ATS for persistent config.</li>
+<li>VSP Mode (central/peripheral): transparent UART tunneling over BLE using the configured VSP service/characteristics.</li>
+</ul>
+<h2 id="at-commands">AT Commands</h2>
+<h3 id="basic-commands">Basic Commands</h3>
+<p>Core AT control and settings commands for general device management.</p>
+<ul>
+<li><code>AT</code> - Test command, returns <code>OK</code></li>
+<li><code>AT Z</code> or <code>ATZ</code> - Software reset of the module</li>
+</ul>
+<h4 id="get-system-information">Get System Information</h4>
+<p>Query runtime/device info and supported capabilities.</p>
+<ul>
+<li><code>AT I ?</code> or <code>ATI ?</code> - List all available info keys (comma-separated)</li>
+<li><code>AT I &lt;name&gt;</code> or <code>ATI&lt;name&gt;</code> - Get information/configuration (parameter required, case-insensitive; use <code>?</code> to list keys)
+<ul>
+<li>General information:
+<ul>
+<li><code>name</code> - Returns identifier string</li>
+<li><code>board</code> - Returns board identifier</li>
+<li><code>app_ver</code> - Returns application version (major.minor.patch)</li>
+<li><code>zep_ver</code> - Returns Zephyr kernel version</li>
+</ul>
+</li>
+<li>BLE-related information:
+<ul>
+<li><code>ble_mac</code> - Returns BLE MAC address (XXXXXXXXXXXX format, no colons)</li>
+<li><code>phys</code> - Returns supported PHYs as pipe-separated list (e.g., <code>1mphy|2mphy|lecoded</code>)</li>
+<li><code>max_conn</code> - Returns maximum simultaneous connections (<code>CONFIG_BT_MAX_CONN</code>)</li>
+<li><code>max_paired</code> - Returns bonding database size (<code>CONFIG_BT_MAX_PAIRED</code>)</li>
+<li><code>max_mtu</code> - Returns maximum MTU size that will be requested during MTU exchange (in bytes)</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h4 id="set-configration-parameters">Set Configration Parameters</h4>
+<p>Set or query persistent configuration values (ATS).</p>
+<ul>
+<li><code>AT S &lt;name&gt;=&lt;value&gt;</code> or <code>ATS &lt;name&gt;=&lt;value&gt;</code> - Set configuration parameter (non-volatile storage)
+<ul>
+<li><code>&lt;name&gt;</code> - Configuration parameter name (lowercase, e.g., <code>scan_interval</code>, <code>scan_window</code>)</li>
+<li><code>&lt;value&gt;</code> - Value to set</li>
+<li>Returns <code>OK</code> on success</li>
+<li>Example: <code>AT S scan_interval=96</code> sets scan interval to 96</li>
+</ul>
+</li>
+<li><code>AT S &lt;name&gt;=?</code> or <code>ATS &lt;name&gt;=?</code> - Query configuration parameter value
+<ul>
+<li><code>&lt;name&gt;</code> - Configuration parameter name (lowercase, e.g., <code>scan_interval</code>, <code>scan_window</code>)</li>
+<li>Returns the current value (no &quot;OK&quot; prefix)</li>
+<li>Example: <code>AT S scan_interval=?</code> returns the current scan interval value</li>
+</ul>
+</li>
+<li><code>AT S &lt;name&gt;?</code> or <code>ATS &lt;name&gt;?</code> - Query configuration parameter range (min/default/max)
+<ul>
+<li><code>&lt;name&gt;</code> - Configuration parameter name (lowercase, e.g., <code>scan_interval</code>, <code>scan_window</code>)</li>
+<li>Returns the min, default, and max values in the format <code>&lt;min&gt;...&lt;default&gt;...&lt;max&gt;</code> (no &quot;OK&quot; prefix)</li>
+<li>Example: <code>AT S scan_interval?</code> returns <code>0...96...16384</code> (min...default...max)</li>
+</ul>
+</li>
+<li><code>AT S ?</code> or <code>ATS ?</code> - List all available configuration parameter names
+<ul>
+<li>Returns a comma-separated list of all available configuration keys (no &quot;OK&quot; prefix)</li>
+<li>Example: <code>AT S ?</code> returns <code>scan_interval, scan_window, scan_interval_coded, scan_window_coded, tx_power, slave_latency, ...</code></li>
+</ul>
+</li>
+<li><code>AT S restore</code> or <code>ATS restore</code> - Restore all configuration parameters to their default values
+<ul>
+<li>Resets all settings to their default values and saves them to non-volatile storage</li>
+<li>Returns <code>OK</code> on success</li>
+<li>Example: <code>AT S restore</code> restores all settings to defaults</li>
+</ul>
+</li>
+</ul>
+<h5 id="configuration-parameters">Configuration Parameters</h5>
+<ul>
+<li><strong>BLE Connection Parameters:</strong>
+<ul>
+<li><code>scan_interval</code> - BLE scan interval (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)</li>
+<li><code>scan_window</code> - BLE scan window (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be &lt;= scan_interval)</li>
+<li><code>scan_interval_coded</code> - BLE scan interval for coded PHY (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)</li>
+<li><code>scan_window_coded</code> - BLE scan window for coded PHY (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be &lt;= scan_interval_coded)</li>
+<li><code>tx_power</code> - BLE TX power (in dBm, default: 0, range: -20 to +8)</li>
+<li><code>slave_latency</code> - BLE connection slave latency (default: 0, range: 0-499)</li>
+<li><code>conn_timeout</code> - BLE connection creation timeout (in seconds, default: 30, range: 1-655)</li>
+<li><code>sup_timeout</code> - BLE connection supervision timeout (in units of 10ms, default: 400 = 4000ms, range: 10-3200)</li>
+<li><code>conn_int_min</code> - BLE connection interval minimum (in units of 1.25ms, default: 24 = 30ms, range: 6-3200, must be &lt;= conn_int_max)</li>
+<li><code>conn_int_max</code> - BLE connection interval maximum (in units of 1.25ms, default: 40 = 50ms, range: 6-3200, must be &gt;= conn_int_min)</li>
+<li><code>default_phy</code> (string) - Default preferred PHY mask for new connections
+<ul>
+<li>Values: any combination of <code>1mphy</code>, <code>2mphy</code>, <code>lecoded</code> separated by <code>|</code> (e.g., <code>1mphy|lecoded</code>)</li>
+<li>Default: <code>1mphy|2mphy|lecoded</code> (no preference)</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>BLE Pairing/Bonding Parameters:</strong>
+<ul>
+<li><code>iocap</code> - BLE I/O capability for pairing (string setting, default: <code>justworks</code>, values: <code>justworks</code>, <code>passkey_entry</code>, <code>passkey_display</code>, <code>passkey_compare</code>, <code>out-of-band</code>, multiple values can be separated by <code>|</code>)
+<ul>
+<li><code>justworks</code> - No input/output capability (Just Works pairing)</li>
+<li><code>passkey_entry</code> - Keyboard-only capability (enter passkey on this device)</li>
+<li><code>passkey_display</code> - Display-only capability (display passkey on this device)</li>
+<li><code>passkey_compare</code> - Display Yes/No capability (numeric comparison - display and confirm passkey)</li>
+<li><code>out-of-band</code> - Out-of-band pairing support</li>
+<li>Multiple values can be specified pipe-separated (e.g., <code>ATS iocap=justworks|passkey_entry|passkey_display</code>)</li>
+<li>Example: <code>ATS iocap=?</code> returns the current I/O capability setting</li>
+<li>Example: <code>ATS iocap=justworks|passkey_entry</code> sets multiple I/O capabilities</li>
+</ul>
+</li>
+<li><code>bondable</code> - Enable/disable bonding support (string setting, default: <code>y</code>, values: <code>y|Y|n|N</code>)
+<ul>
+<li><code>y</code> or <code>Y</code> - Enable bonding (default)</li>
+<li><code>n</code> or <code>N</code> - Disable bonding</li>
+<li>When bonding is disabled, pairing will not create bonds even if both devices support it</li>
+<li>Example: <code>ATS bondable=?</code> returns the current bondable setting</li>
+<li>Example: <code>ATS bondable=n</code> disables bonding</li>
+<li>Example: <code>ATS bondable=y</code> enables bonding</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>BLE Advertising Parameters:</strong>
+<ul>
+<li><code>adv_autostart</code> - Automatically load saved advertisement data and start advertising on boot (string setting, default: <code>n</code>, values: <code>n|N|&lt;adv_type&gt;|&lt;adv_int&gt;</code>)
+<ul>
+<li><code>n</code> or <code>N</code> - Disable autostart (default)</li>
+<li><code>&lt;adv_type&gt;|&lt;adv_int&gt;</code> - Enable autostart with specified advertising type and interval
+<ul>
+<li><code>adv_type</code> - Advertising type: <code>ADV_IND</code>, <code>ADV_DIRECT_IND</code>, <code>ADV_SCAN_IND</code>, or <code>ADV_NONCONN_IND</code></li>
+<li><code>adv_int</code> - Advertising interval in milliseconds (positive integer, typically 20-10240)</li>
+</ul>
+</li>
+<li>On startup, if not <code>n</code> or <code>N</code>, the system will:
+<ol>
+<li>Load saved advertisement and scan response data (using <code>AT+ADVLOAD</code>)</li>
+<li>Start advertising with the specified type and interval (using <code>AT+ADVSTART</code>)</li>
+</ol>
+</li>
+<li>If loading fails (e.g., no saved data), autostart is skipped (logged but non-fatal)</li>
+<li>If starting advertising fails, autostart is skipped (logged but non-fatal)</li>
+<li>Example: <code>ATS adv_autostart=?</code> returns the current autostart setting</li>
+<li>Example: <code>ATS adv_autostart=n</code> disables autostart</li>
+<li>Example: <code>ATS adv_autostart=ADV_IND|250</code> enables autostart with connectable undirected advertising at 250ms interval</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>BLE GATT Server Parameters:</strong>
+<ul>
+<li><code>gattsrd_event</code> - Enable/disable GATTSRD (GATT Server Read) events (string setting, default: <code>n</code>, values: <code>y|Y|n|N</code>)
+<ul>
+<li><code>y</code> or <code>Y</code> - Enable GATTSRD events (sent when a GATT client reads a characteristic or descriptor)</li>
+<li><code>n</code> or <code>N</code> - Disable GATTSRD events (default)</li>
+<li>When enabled, a <code>GATTSRD</code> event is sent asynchronously whenever a GATT client reads a characteristic or descriptor value</li>
+<li>Example: <code>ATS gattsrd_event=?</code> returns the current setting</li>
+<li>Example: <code>ATS gattsrd_event=y</code> enables GATTSRD events</li>
+<li>Example: <code>ATS gattsrd_event=n</code> disables GATTSRD events</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>VSP Mode Parameters:</strong>
+<ul>
+<li><code>vsp_svc_uuid</code> - VSP (Virtual Serial Port) service UUID (string setting, default: Laird/Ezurio VSP Service <code>569a1101b87f490c92cb11ba5ea5167c</code>, format: 32 hex characters for 128-bit UUID)
+<ul>
+<li>Example: <code>ATS vsp_svc_uuid=?</code> returns the current VSP service UUID</li>
+<li>Example: <code>ATS vsp_svc_uuid=569a1101b87f490c92cb11ba5ea5167c</code> sets the VSP service UUID</li>
+</ul>
+</li>
+<li><code>vsp_tx_uuid</code> - VSP TX characteristic UUID for receiving data from BLE (string setting, default: Laird/Ezurio VSP TX FIFO <code>569a2000b87f490c92cb11ba5ea5167c</code>, format: 32 hex characters for 128-bit UUID)
+<ul>
+<li>This characteristic should support notifications or indications</li>
+<li>Example: <code>ATS vsp_tx_uuid=?</code> returns the current VSP TX UUID</li>
+<li>Example: <code>ATS vsp_tx_uuid=569a2000b87f490c92cb11ba5ea5167c</code> sets the VSP TX UUID</li>
+</ul>
+</li>
+<li><code>vsp_rx_uuid</code> - VSP RX characteristic UUID for sending data to BLE (string setting, default: Laird/Ezurio VSP RX FIFO <code>569a2001b87f490c92cb11ba5ea5167c</code>, format: 32 hex characters for 128-bit UUID)
+<ul>
+<li>This characteristic should support write with response or write without response</li>
+<li>Example: <code>ATS vsp_rx_uuid=?</code> returns the current VSP RX UUID</li>
+<li>Example: <code>ATS vsp_rx_uuid=569a2001b87f490c92cb11ba5ea5167c</code> sets the VSP RX UUID</li>
+</ul>
+</li>
+<li><code>vsp_wr_mode</code> - VSP write mode preference on the GATT client when RX characteristic on the GATT server supports both write types (string setting, default: <code>command</code>, values: <code>command|response</code>)
+<ul>
+<li><code>command</code> - Use write without response (faster, lower latency, default)</li>
+<li><code>response</code> - Use write with response (more reliable, with acknowledgment)</li>
+<li>This setting only applies when the RX characteristic on the server supports both write with response and write without response</li>
+<li>If the characteristic only supports one type, that type is used regardless of this setting</li>
+<li>Note: in <code>command</code> (write-without-response) mode, writes are fire-and-forget; on transient link/buffer errors, data may be dropped. Use <code>response</code> mode when reliability is required.</li>
+<li>Example: <code>ATS vsp_wr_mode=?</code> returns the current VSP write mode (<code>command</code> or <code>response</code>)</li>
+<li>Example: <code>ATS vsp_wr_mode=command</code> sets write mode to command (write without response)</li>
+<li>Example: <code>ATS vsp_wr_mode=response</code> sets write mode to response (write with response)</li>
+</ul>
+</li>
+<li><code>vsp_mode</code> - Enable peripheral-hosted VSP transparent UART service (string setting, default: <code>n</code>, values: <code>y|Y|n|N</code>)
+<ul>
+<li><code>y</code> or <code>Y</code> - Register and host the VSP service/characteristics on this device as a peripheral; UART is bridged to VSP TX/RX when a peer subscribes and writes</li>
+<li><code>n</code> or <code>N</code> - Disable hosting the VSP service (default)</li>
+<li>Example: <code>ATS vsp_mode=y</code> enables VSP peripheral mode</li>
+</ul>
+</li>
+<li><code>vsp_tx_props</code> - TX characteristic properties for peripheral VSP (string setting, default: <code>not</code>, values: <code>rd|not|ind</code> in any combination)
+<ul>
+<li><code>rd</code> - Enable read on TX characteristic</li>
+<li><code>not</code> - Enable notifications on TX characteristic</li>
+<li><code>ind</code> - Enable indications on TX characteristic</li>
+<li>Combinations allowed, e.g., <code>rd|not|ind</code>, <code>rd|ind</code>, <code>not</code>, etc.</li>
+<li>Example: <code>ATS vsp_tx_props=rd|not|ind</code></li>
+</ul>
+</li>
+<li><code>vsp_rx_props</code> - RX characteristic properties for peripheral VSP (string setting, default: <code>wrr</code>, values: <code>wrc|wrr</code> in any combination)
+<ul>
+<li><code>wrc</code> - Enable write with response</li>
+<li><code>wrr</code> - Enable write without response</li>
+<li>Combinations allowed: <code>wrc</code> (write with response only), <code>wrr</code> (write without response only), or <code>wrc|wrr</code> (both, client chooses via <code>vsp_wr_mode</code>)</li>
+<li>Example: <code>ATS vsp_rx_props=?</code> returns <code>wrc|wrr</code></li>
+<li>Example: <code>ATS vsp_rx_props=wrr</code> sets RX to write-without-response only</li>
+<li>Example: <code>ATS vsp_rx_props=wrc|wrr</code> enables both write types</li>
+</ul>
+</li>
+<li><code>vsp_autoconnect</code> - Automatically scan and connect to a VSP server on boot (string setting, default: <code>n</code>, values: <code>n|N|&lt;mac&gt;[,timeout=&lt;sec&gt;][,type=&lt;0|1&gt;]</code>)
+<ul>
+<li><code>n</code> or <code>N</code> - Disabled (default)</li>
+<li><code>&lt;mac&gt;</code> - 12-digit hex MAC address of the target VSP server (e.g., <code>001122334455</code>)</li>
+<li><code>timeout=&lt;sec&gt;</code> - Optional timeout in seconds (0-655, default: 30). If the target is not found within this time, scanning stops and a timeout event is sent. Use <code>timeout=0</code> for infinite scanning (scan until target is found or manually stopped with <code>AT+SCANX</code>).</li>
+<li><code>type=&lt;0|1&gt;</code> - Optional address type: <code>0</code> for public address, <code>1</code> for random address (default: <code>1</code>)</li>
+<li>When enabled, the device automatically starts scanning on boot. When the target MAC is found, it connects and enters VSP mode (equivalent to <code>AT+VSPCON</code>).</li>
+<li>If the target is already connected, autoconnect does not start scanning.</li>
+<li>Scanning can be manually stopped with <code>AT+SCANX</code>, which will disable autoconnect (but the setting persists, so it will resume after reset).</li>
+<li>Example: <code>ATS vsp_autoconnect=?</code> returns <code>n|N|&lt;mac&gt;[,timeout=&lt;sec&gt;][,type=&lt;0|1&gt;]</code></li>
+<li>Example: <code>ATS vsp_autoconnect=n</code> disables autoconnect</li>
+<li>Example: <code>ATS vsp_autoconnect=001122334455</code> enables autoconnect with default timeout (30s) and random address type</li>
+<li>Example: <code>ATS vsp_autoconnect=001122334455,timeout=60,type=0</code> enables autoconnect with 60-second timeout and public address type</li>
+<li>Example: <code>ATS vsp_autoconnect=001122334455,timeout=0</code> enables autoconnect with infinite scanning (no timeout)</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>NFC Parameters:</strong>
+<ul>
+<li><code>nfc_event</code> - Enable/disable NFC asynchronous events on the AT UART (string setting, default: <code>n</code>, values: <code>y|Y|n|N</code>)
+<ul>
+<li><code>y</code> or <code>Y</code> - Enable NFC events (sent when an NFC reader field is detected, removed, or the NDEF payload is read)</li>
+<li><code>n</code> or <code>N</code> - Disable NFC events (default)</li>
+<li>When enabled, <code>NFC FIELD_ON</code>, <code>NFC DATA_READ</code>, <code>NFC FIELD_OFF</code>, and <code>NFC STOPPED</code> events are emitted as the NFC field and tag interactions occur</li>
+<li>Example: <code>ATS nfc_event=?</code> returns the current setting</li>
+<li>Example: <code>ATS nfc_event=y</code> enables NFC events</li>
+<li>Example: <code>ATS nfc_event=n</code> disables NFC events</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>GPIO Parameters:</strong>
+<ul>
+<li><code>gpio_conn</code> - Drive a GPIO based on connection activity (string setting, default: <code>none</code>, values: <code>none|&lt;controller&gt;.&lt;pin&gt;|hi|lo</code>)
+<ul>
+<li><code>none</code> - Disabled (no GPIO driven, default)</li>
+<li><code>&lt;controller&gt;.&lt;pin&gt;|hi</code> - Configure GPIO <code>&lt;controller&gt;.&lt;pin&gt;</code> as output, drive high while at least one BLE connection is active (central or peripheral role), drive low when no connections are active</li>
+<li><code>&lt;controller&gt;.&lt;pin&gt;|lo</code> - Configure GPIO <code>&lt;controller&gt;.&lt;pin&gt;</code> as output, drive low while at least one BLE connection is active, drive high when no connections are active</li>
+<li>The GPIO controller number corresponds to the devicetree node label (e.g., <code>gpio0</code>, <code>gpio1</code>, <code>gpio9</code>)</li>
+<li>Example: <code>ATS gpio_conn=?</code> returns the current setting</li>
+<li>Example: <code>ATS gpio_conn=1.14|hi</code> drives GPIO controller 1, pin 14 high when any BLE connection exists, low otherwise</li>
+<li>Example: <code>ATS gpio_conn=9.0|lo</code> drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise</li>
+<li>Example: <code>ATS gpio_conn=none</code> disables the GPIO connection indicator</li>
+</ul>
+</li>
+<li><code>gpio_ovfl</code> - Drive a GPIO when UART RX buffer overflow is detected (string setting, default: <code>none</code>, values: <code>none|&lt;controller&gt;.&lt;pin&gt;|hi|lo</code>)
+<ul>
+<li><code>none</code> - Disabled (no GPIO driven, default)</li>
+<li><code>&lt;controller&gt;.&lt;pin&gt;|hi</code> - Configure GPIO <code>&lt;controller&gt;.&lt;pin&gt;</code> as output, drive high when UART RX buffer overflow is detected</li>
+<li><code>&lt;controller&gt;.&lt;pin&gt;|lo</code> - Configure GPIO <code>&lt;controller&gt;.&lt;pin&gt;</code> as output, drive low when UART RX buffer overflow is detected</li>
+<li>The GPIO is driven to the active state when overflow is detected and remains active for at least 1 second</li>
+<li>If another overflow occurs within 1 second, the timer resets and the GPIO stays active for another 1 second</li>
+<li>After 1 second with no new overflows, the GPIO returns to the inactive state</li>
+<li>Useful for monitoring data loss in VSP mode or high-speed UART transfers</li>
+<li>The GPIO controller number corresponds to the devicetree node label (e.g., <code>gpio0</code>, <code>gpio1</code>, <code>gpio9</code>)</li>
+<li>Example: <code>ATS gpio_ovfl=?</code> returns the current setting</li>
+<li>Example: <code>ATS gpio_ovfl=1.15|hi</code> drives GPIO controller 1, pin 15 high when overflow is detected, returns to low after 1 second of no overflows</li>
+<li>Example: <code>ATS gpio_ovfl=9.1|lo</code> drives GPIO controller 9, pin 1 low when overflow is detected, returns to high after 1 second of no overflows</li>
+<li>Example: <code>ATS gpio_ovfl=none</code> disables the GPIO overflow indicator</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>UART Parameters:</strong>
+<ul>
+<li><code>uart_baud</code> - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies <code>OK</code> at the old baud, flushes, and then switches to the new baud.</li>
+<li><code>uart_flow</code> - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: <code>n</code>, values: <code>y|Y|n|N</code>). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. RTS is asserted (ready to receive) when the buffer has &gt;20% space available, and deasserted (not ready) when the buffer has &lt;20% space available. Requires RTS/CTS pins to be configured in the devicetree overlay.</li>
+</ul>
+</li>
+</ul>
+<h3 id="ble-central-role-commands">BLE Central Role Commands</h3>
+<p>Commands for the central role, where ZAPHOD initiates discovery and connections to other peripherals.</p>
+<h4 id="scan-commands">Scan Commands</h4>
+<p>Scanning listens for nearby advertisement packets to discover devices; filters let you restrict what is reported.</p>
+<ul>
+<li><code>AT+SCAN [t=&lt;n&gt;][,phy=1mphy|lecoded|both][,fmt=short|ext]</code> - Start BLE scanning for advertisements
+<ul>
+<li><code>t=&lt;n&gt;</code> - Timeout in seconds (optional, default: 0 = scan indefinitely if not specified)</li>
+<li><code>phy=1mphy|lecoded|both</code> - Select PHY for scanning (optional, default: <code>1mphy</code> if not specified)
+<ul>
+<li><code>1mphy</code> - Use 1M PHY (1 Mbps data rate)</li>
+<li><code>lecoded</code> - Use LE Coded PHY (extended range with FEC)</li>
+<li><code>both</code> - Scan on both 1M PHY and LE Coded PHY</li>
+</ul>
+</li>
+<li><code>fmt=short|ext</code> - Control advertisement output verbosity (<code>short</code> suppresses the metadata trailer, <code>ext</code> includes PHY/DS/C/S/D/SR/E/INT/SID details; default: <code>short</code>)</li>
+<li>Multiple parameters can be combined with commas (e.g., <code>t=10,phy=lecoded,fmt=ext</code>)</li>
+<li>Returns <code>OK</code> on success</li>
+<li>Automatically stops after timeout if specified</li>
+</ul>
+</li>
+<li><code>AT+SCANX</code> - Stop BLE scanning
+<ul>
+<li>Returns <code>OK</code> on success</li>
+</ul>
+</li>
+<li><code>AT+SCANFILTER rssi=&lt;n&gt;[,mac=&lt;addr&gt;][,name=&lt;name&gt;][,dups=yes|no]</code> - Set scan filter
+<ul>
+<li><code>rssi=&lt;n&gt;</code> - Filter advertisements by RSSI (only show RSSI &gt;= -n dBm)</li>
+<li><code>mac=&lt;addr&gt;</code> - Filter advertisements by MAC address (12-digit hex, e.g., <code>AABBCCDDEEFF</code>)</li>
+<li><code>name=&lt;name&gt;</code> - Filter advertisements by device name (e.g., <code>name=&quot;Device Name&quot;</code> or <code>name=DeviceName</code>)</li>
+<li><code>dups=yes|no</code> - Control duplicate advertisement filtering (<code>yes</code> = show duplicates, <code>no</code> = suppress duplicates, default: <code>yes</code>)</li>
+<li>Multiple filters can be combined with commas (e.g., <code>rssi=50,mac=AABBCCDDEEFF,name=&quot;MyDevice&quot;,dups=no</code>)</li>
+<li>Example: <code>AT+SCANFILTER rssi=50</code> filters to show only advertisements with RSSI &gt;= -50 dBm</li>
+<li>Example: <code>AT+SCANFILTER mac=AABBCCDDEEFF</code> filters to show only advertisements from the specified MAC address</li>
+<li>Example: <code>AT+SCANFILTER name=&quot;MyDevice&quot;</code> filters to show only advertisements with the specified device name</li>
+<li>Example: <code>AT+SCANFILTER dups=no</code> suppresses duplicate advertisements</li>
+<li>Returns <code>OK</code> on success</li>
+</ul>
+</li>
+<li><code>AT+SCANFILTERX</code> - Clear all scan filters (RSSI, MAC address, name, and duplicate setting)
+<ul>
+<li>Returns <code>OK</code> on success</li>
+</ul>
+</li>
+</ul>
+<h4 id="connect-commands">Connect Commands</h4>
+<p>Establish and tear down connections to discovered peripherals.</p>
+<ul>
+<li><code>AT+CONNECT mac=&lt;addr&gt;[,phy=1mphy|lecoded][,type=0|1]</code> - Connect to a BLE peripheral (multiple simultaneous connections supported up to <code>CONFIG_BT_MAX_CONN</code>)
+<ul>
+<li><code>mac=&lt;addr&gt;</code> - MAC address of the peripheral to connect to (12-digit hex, e.g., <code>00112233445566</code>, mandatory)</li>
+<li><code>phy=1mphy|lecoded</code> - Select PHY for connection (optional, default: <code>1mphy</code> if not specified)
+<ul>
+<li><code>1mphy</code> - Use 1M PHY (1 Mbps data rate)</li>
+<li><code>lecoded</code> - Use LE Coded PHY (extended range with FEC)</li>
+</ul>
+</li>
+<li><code>type=0|1</code> - Address type (optional, default: <code>1</code>)
+<ul>
+<li><code>0</code> - Public device address (<code>BT_ADDR_LE_PUBLIC</code>)</li>
+<li><code>1</code> - Random device address (<code>BT_ADDR_LE_RANDOM</code>, default)</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> immediately if the command is properly formatted (connection is attempted asynchronously)</li>
+<li>On successful connection, sends <code>CONNECTED id=&lt;slot&gt;,mac=&lt;addr&gt;</code> asynchronously</li>
+<li>On connection failure, sends <code>Could not connect to &lt;addr&gt; (id=&lt;slot&gt; err=&lt;errorcode&gt;)</code> asynchronously</li>
+</ul>
+</li>
+<li><code>AT+CONNECTX [id=&lt;slot&gt;]</code> - Disconnect an active BLE connection
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Optional connection slot index; if omitted, the first active connection is disconnected</li>
+<li>Returns <code>OK</code> if a disconnect was initiated, <code>ERROR</code> if the requested connection does not exist</li>
+<li>On successful disconnect, sends <code>DISCONNECTED id=&lt;slot&gt;,reason=0x&lt;reason&gt;</code> asynchronously</li>
+</ul>
+</li>
+</ul>
+<h4 id="connection-parameter-commands">Connection Parameter Commands</h4>
+<p>Request updates to connection MTU/PHY and inspect current link parameters.</p>
+<ul>
+<li><code>AT+REQMTU id=&lt;slot&gt;</code> - Request MTU exchange for an active BLE connection
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li>Requests MTU exchange using the stack's configured maximum MTU (see <code>AT I max_mtu</code> to query the configured value)</li>
+<li>Returns <code>OK</code> immediately if the request was initiated, <code>ERROR</code> if the connection does not exist</li>
+<li>MTU exchange is asynchronous; the actual negotiated MTU is the <strong>minimum</strong> of what both devices support</li>
+<li>When the exchange completes, a <code>MTU_CHANGED id=&lt;slot&gt;,mtu=&lt;size&gt;</code> event is sent with the negotiated MTU</li>
+<li>Example: <code>AT+REQMTU id=0</code> requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes</li>
+</ul>
+</li>
+<li><code>AT+REQPHY id=&lt;slot&gt;,phy=&lt;1mphy|2mphy|lecoded&gt;</code> - Request PHY update for an active BLE connection</li>
+</ul>
+<h4 id="pairing-commands">Pairing Commands</h4>
+<p>Initiate or respond to security pairing procedures.</p>
+<ul>
+<li><code>AT+PAIR id=&lt;slot&gt;[,level=2|3|4]</code> - Initiate BLE pairing
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>level=2|3|4</code> - Optional security level (default: <code>2</code> if not specified)
+<ul>
+<li><code>2</code> - Encryption only (<code>BT_SECURITY_L2</code>), requires <code>justworks</code> in <code>iocap</code> setting</li>
+<li><code>3</code> - Encryption with authentication/MITM (<code>BT_SECURITY_L3</code>), requires <code>passkey_entry</code>, <code>passkey_display</code>, <code>passkey_compare</code>, or <code>out-of-band</code> in <code>iocap</code> setting</li>
+<li><code>4</code> - Secure Connections with 128-bit key (<code>BT_SECURITY_L4</code>), requires <code>passkey_entry</code>, <code>passkey_display</code>, <code>passkey_compare</code>, or <code>out-of-band</code> in <code>iocap</code> setting</li>
+<li>The requested security level must be compatible with the current <code>iocap</code> setting; otherwise returns <code>ERROR: Security level not compatible with iocap setting</code></li>
+</ul>
+</li>
+<li>Returns <code>OK</code> immediately if pairing is initiated</li>
+<li>Pairing events are sent asynchronously (see Asynchronous Events section below)</li>
+<li>Example: <code>AT+PAIR id=0</code> - Start pairing with default security level (L2)</li>
+<li>Example: <code>AT+PAIR id=0,level=3</code> - Start pairing with authentication (L3)</li>
+</ul>
+</li>
+<li><code>AT+PAIRRESP id=&lt;slot&gt;,&lt;response&gt;</code> - Respond to a pairing request
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>&lt;response&gt;</code> - One of the following response types:
+<ul>
+<li><code>passkey=&lt;n&gt;</code> - Provide a passkey for passkey entry pairing (6-digit number, 0-999999)</li>
+<li><code>y</code> or <code>Y</code> - Accept/confirm pairing (works for Just Works, passkey display, and passkey confirm)</li>
+<li><code>n</code> or <code>N</code> - Reject pairing</li>
+<li><code>&lt;32hex&gt;</code> - 32-digit hex string (16 bytes) for out-of-band pairing data (used for both local and remote OOB)</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> immediately if response is sent</li>
+<li>Example: <code>AT+PAIRRESP id=0,y</code> - Accept a Just Works pairing confirmation</li>
+<li>Example: <code>AT+PAIRRESP id=0,passkey=123456</code> - Provide passkey for passkey entry pairing</li>
+<li>Example: <code>AT+PAIRRESP id=0,n</code> - Reject a pairing request</li>
+<li>Example: <code>AT+PAIRRESP id=0,00112233445566778899AABBCCDDEEFF</code> - Provide OOB data for out-of-band pairing</li>
+</ul>
+</li>
+</ul>
+<h4 id="bonding-commands">Bonding Commands</h4>
+<p>Manage bonded devices (list, check, and remove bonds).</p>
+<ul>
+<li><code>AT+BONDTEST mac=&lt;addr&gt;</code> - Test if bonding information exists for a given MAC address
+<ul>
+<li><code>mac=&lt;addr&gt;</code> - MAC address to test (12-digit hex, e.g., <code>00112233445566</code>, mandatory)</li>
+<li>Returns <code>BOND_EXISTS</code> if a bond exists for the given address (checks both public and random address types), <code>BOND_NOT_FOUND</code> if no bond exists, or <code>ERROR</code> on invalid parameters</li>
+<li>Example: <code>AT+BONDTEST mac=00112233445566</code> - Test if bond exists for device</li>
+</ul>
+</li>
+<li><code>AT+BONDLIST</code> - List all bonded devices
+<ul>
+<li>Returns <code>OK</code> immediately</li>
+<li>Sends <code>BOND mac=&lt;addr&gt;,type=&lt;n&gt;</code> for each bonded device (asynchronously)</li>
+<li>Sends <code>BONDLIST count=&lt;n&gt;</code> as the final line with the total number of bonds</li>
+<li>Example output:<pre class="hljs"><code><div>OK
+BONDLIST count=2
+BOND mac=00112233445566,type=1
+BOND mac=AABBCCDDEEFF,type=0
+</div></code></pre>
+</li>
+<li>If no bonds exist, only <code>BONDLIST count=0</code> is sent</li>
+</ul>
+</li>
+<li><code>AT+BONDDEL mac=&lt;addr&gt;</code> or <code>AT+BONDDEL all</code> - Delete a bonded device from the bond database
+<ul>
+<li><code>mac=&lt;addr&gt;</code> - MAC address of the bonded device to delete (12-digit hex, e.g., <code>00112233445566</code>)</li>
+<li><code>all</code> - Delete all bonded devices from the bond database</li>
+<li>Either <code>mac=&lt;addr&gt;</code> or <code>all</code> must be specified (but not both)</li>
+<li>Returns <code>OK</code> on success, <code>ERROR</code> if the bond was not found (for <code>mac=&lt;addr&gt;</code>) or on error (for <code>all</code>)</li>
+<li>Example: <code>AT+BONDDEL mac=00112233445566</code> - Delete bond for specific device</li>
+<li>Example: <code>AT+BONDDEL all</code> - Delete all bonds from the database</li>
+</ul>
+</li>
+</ul>
+<p><strong>Note:</strong> Bonding happens automatically during pairing when both devices support it. The <code>PAIRING_COMPLETE</code> event indicates whether bonding occurred (<code>bonded=yes</code> or <code>bonded=no</code>). Bonded devices store the Long Term Key (LTK), Identity Resolving Key (IRK) if privacy is used, and the device address, allowing secure reconnection without re-pairing (though re-authentication may still be required for MITM-protected connections).</p>
+<p><strong>Bond Database Management:</strong> When the bond database reaches its maximum capacity (<code>CONFIG_BT_MAX_PAIRED</code>), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use <code>AT+BONDDEL</code> to remove unwanted bonds before the database fills up, or increase <code>CONFIG_BT_MAX_PAIRED</code> if more capacity is needed.</p>
+<h4 id="gatt-client-commands">GATT Client Commands</h4>
+<p>Discover services/characteristics on peers and perform read/write/subscribe operations.</p>
+<ul>
+<li><code>AT+GATTQUERY id=&lt;slot&gt;</code> - Discover and print the peer's GATT table on the specified connection slot
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index to query (mandatory)</li>
+<li>Returns <code>OK</code> immediately if discovery started</li>
+<li>On success prints <code>GATT id=&lt;slot&gt;,status=OK,services=&lt;count&gt;,chars=&lt;count&gt;,descs=&lt;count&gt;</code> followed by the hierarchy <code>svc[i]</code>, <code>char[i]</code>, <code>desc[i]</code> with handles and UUIDs that can be referenced in later commands</li>
+<li>On error prints <code>GATT id=&lt;slot&gt;,status=ERROR,err=&lt;code&gt;</code></li>
+</ul>
+</li>
+<li><code>AT+GATTREAD id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,desc=&lt;n&gt;][,fmt=hex|asc]</code> - Read a characteristic or descriptor value
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>svc=&lt;n&gt;</code> - Service index from GATT table (mandatory)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service (mandatory)</li>
+<li><code>desc=&lt;n&gt;</code> - Optional descriptor index within the characteristic; if omitted, reads the characteristic value</li>
+<li><code>fmt=hex|asc</code> - Optional format specifier (default: <code>hex</code>)
+<ul>
+<li><code>fmt=hex</code> - Data is returned as an ASCII hex string (e.g., <code>data=010203</code>)</li>
+<li><code>fmt=asc</code> - Data is returned as an ASCII string in double quotes (e.g., <code>data=&quot;Hello&quot;</code>)</li>
+</ul>
+</li>
+<li>Multiple parameters are separated by commas (e.g., <code>id=0,svc=0,char=1</code> or <code>id=0,svc=0,char=1,desc=0,fmt=asc</code>)</li>
+<li>Returns <code>OK</code> immediately if read started</li>
+<li>On success sends <code>GATTRD id=&lt;slot&gt;,status=OK,data=&lt;hex&gt;|&quot;&lt;ascii&gt;&quot;</code> asynchronously with the read data</li>
+<li>On error sends <code>GATTRD id=&lt;slot&gt;,status=ERROR,err=&lt;code&gt;</code> asynchronously</li>
+<li>Example: <code>AT+GATTREAD id=0,svc=0,char=1</code> reads characteristic value at service 0, characteristic 1 (returns hex format)</li>
+<li>Example: <code>AT+GATTREAD id=0,svc=0,char=1,fmt=asc</code> reads characteristic value at service 0, characteristic 1 (returns ASCII format)</li>
+<li>Example: <code>AT+GATTREAD id=0,svc=0,char=1,desc=0</code> reads descriptor 0 of characteristic 1 in service 0</li>
+</ul>
+</li>
+<li><code>AT+GATTWRITE id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,desc=&lt;n&gt;][,wr=r|c],data=&lt;hex&gt;|&quot;&lt;ascii&gt;&quot;</code> - Write to a characteristic or descriptor value
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>svc=&lt;n&gt;</code> - Service index from GATT table (mandatory)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service (mandatory)</li>
+<li><code>desc=&lt;n&gt;</code> - Optional descriptor index within the characteristic; if omitted, writes to the characteristic value</li>
+<li><code>wr=r|c</code> - Optional write behavior override (only valid for characteristics that support both <code>wrr</code> and <code>wrc</code>; default: automatic selection)
+<ul>
+<li><code>wr=r</code> - Force write with request/response (<code>wrr</code>)</li>
+<li><code>wr=c</code> - Force write command (<code>wrc</code>)</li>
+<li>Using <code>wr=</code> on descriptors or on characteristics lacking either property returns <code>ERROR</code></li>
+</ul>
+</li>
+<li><code>data=&lt;hex&gt;</code> or <code>data=&quot;&lt;ascii&gt;&quot;</code> - Data to write (mandatory)
+<ul>
+<li>Unquoted: ASCII hex string (e.g., <code>data=010203</code> for bytes 0x01, 0x02, 0x03`)</li>
+<li>Quoted: ASCII string in double quotes, can contain spaces (e.g., <code>data=&quot;Hello World&quot;</code>)</li>
+</ul>
+</li>
+<li>Multiple parameters are separated by commas (e.g., <code>id=0,svc=0,char=1,data=010203</code> or <code>id=0,svc=0,char=1,data=&quot;Hello&quot;</code>)</li>
+<li>Returns <code>OK</code> immediately if write started</li>
+<li>On success sends <code>GATTWR id=&lt;slot&gt;,status=OK</code> asynchronously</li>
+<li>On error sends <code>GATTWR id=&lt;slot&gt;,status=ERROR,err=&lt;code&gt;</code> asynchronously</li>
+<li>The write method (with response vs. without response) is automatically selected based on the characteristic's properties</li>
+<li>Example: <code>AT+GATTWRITE id=0,svc=0,char=1,data=010203</code> writes bytes 0x01, 0x02, 0x03 to characteristic value at service 0, characteristic 1</li>
+<li>Example: <code>AT+GATTWRITE id=0,svc=0,char=1,data=&quot;Hello&quot;</code> writes the ASCII string &quot;Hello&quot; to characteristic value at service 0, characteristic 1</li>
+<li>Example: <code>AT+GATTWRITE id=0,svc=0,char=1,wr=c,data=01</code> forces a write command on a characteristic that supports both <code>wrr</code> and <code>wrc</code></li>
+<li>Example: <code>AT+GATTWRITE id=0,svc=0,char=1,desc=0,data=FF</code> writes byte 0xFF to descriptor 0 of characteristic 1 in service 0</li>
+</ul>
+</li>
+<li><code>AT+GATTSUB id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,type=not|ind|both][,fmt=hex|asc]</code> - Subscribe to notifications/indications for a characteristic value
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>svc=&lt;n&gt;</code> - Service index from GATT table (mandatory)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service (mandatory)</li>
+<li><code>type=not|ind|both</code> - Optional selector for the CCC bits to enable (default: <code>not</code>)
+<ul>
+<li><code>not</code> - Enable notifications (requires characteristic <code>props</code> to include <code>not</code>)</li>
+<li><code>ind</code> - Enable indications (requires characteristic <code>props</code> to include <code>ind</code>)</li>
+<li><code>both</code> - Enables both notifications and indications when supported</li>
+<li>Using <code>type=ind</code> or <code>type=both</code> on a characteristic without the respective property returns <code>ERROR</code></li>
+</ul>
+</li>
+<li><code>fmt=hex|asc</code> - Optional output format for asynchronous <code>GATTN</code> events (default: <code>hex</code>)
+<ul>
+<li><code>hex</code> - Notification payloads are emitted as hex strings (<code>data=&lt;hex&gt;</code>)</li>
+<li><code>asc</code> - Notification payloads are emitted as ASCII strings with quotes (<code>data=&quot;&lt;ascii&gt;&quot;</code>), escaping non-printable bytes as <code>\xXX</code></li>
+</ul>
+</li>
+<li>Requires the characteristic to expose a Client Characteristic Configuration descriptor (<code>0x2902</code>)</li>
+<li>Returns <code>OK</code> immediately if the subscription is queued</li>
+<li>On success sends <code>GATTSUB id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,status=SUB,type=&lt;mode&gt;</code> asynchronously</li>
+<li>On subscription failure sends <code>GATTSUB id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,status=ERROR,err=&lt;code&gt;</code></li>
+<li>Incoming notifications/indications are reported asynchronously as <code>GATTN ...</code> events (see below)</li>
+</ul>
+</li>
+<li><code>AT+GATTSUBX id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;</code> - Unsubscribe from notifications/indications for a characteristic value
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>svc=&lt;n&gt;</code> - Service index from GATT table (mandatory)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service (mandatory)</li>
+<li>Returns <code>OK</code> immediately if the unsubscribe request was queued</li>
+<li>When the controller confirms removal, a <code>GATTN id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,status=UNSUB</code> event is emitted</li>
+</ul>
+</li>
+</ul>
+<h4 id="virtual-serial-port-vsp-commands">Virtual Serial Port (VSP) Commands</h4>
+<p>Control the UART-over-BLE virtual serial service behavior in central role.</p>
+<ul>
+<li><code>AT+VSPCON mac=&lt;addr&gt;[,phy=1mphy|lecoded][,type=0|1]</code> - Connect to a BLE peripheral and activate VSP (Virtual Serial Port) mode
+<ul>
+<li>Note: To automatically scan and connect to a VSP server on boot, use <code>ATS vsp_autoconnect=&lt;mac&gt;[,timeout=&lt;sec&gt;][,type=&lt;0|1&gt;]</code> instead</li>
+<li><code>mac=&lt;addr&gt;</code> - MAC address of the peripheral to connect to (12-digit hex, e.g., <code>00112233445566</code>, mandatory)</li>
+<li><code>phy=1mphy|lecoded</code> - Select PHY for connection (optional, default: <code>1mphy</code> if not specified)
+<ul>
+<li><code>1mphy</code> - Use 1M PHY (1 Mbps data rate)</li>
+<li><code>lecoded</code> - Use LE Coded PHY (extended range with FEC)</li>
+</ul>
+</li>
+<li><code>type=0|1</code> - Address type (optional, default: <code>1</code>)
+<ul>
+<li><code>0</code> - Public device address (<code>BT_ADDR_LE_PUBLIC</code>)</li>
+<li><code>1</code> - Random device address (<code>BT_ADDR_LE_RANDOM</code>, default)</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> immediately if the command is properly formatted (connection is attempted asynchronously)</li>
+<li>On successful connection, automatically:
+<ul>
+<li>Requests MTU exchange</li>
+<li>Queries the GATT table</li>
+<li>Checks for VSP service UUID (configured via <code>ATS vsp_svc_uuid</code>)</li>
+<li>Checks for VSP TX characteristic UUID (configured via <code>ATS vsp_tx_uuid</code>)</li>
+<li>Checks for VSP RX characteristic UUID (configured via <code>ATS vsp_rx_uuid</code>)</li>
+<li>Subscribes to TX characteristic for notifications/indications</li>
+<li>Activates transparent VSP mode</li>
+</ul>
+</li>
+<li>On successful VSP mode activation, sends <code>VSP_MODE_ACTIVE id=&lt;slot&gt;</code> asynchronously</li>
+<li>On connection failure, sends <code>Could not connect to &lt;addr&gt; (id=&lt;slot&gt; err=&lt;errorcode&gt;)</code> asynchronously</li>
+<li>On VSP service/characteristic not found, sends error messages (e.g., <code>VSP_SVC_NOT_FOUND</code>, <code>VSP_TX_NOT_FOUND</code>, <code>VSP_RX_NOT_FOUND</code>)</li>
+<li>Example: <code>AT+VSPCON mac=00112233445566</code> connects and activates VSP mode if all required characteristics are found</li>
+<li><strong>VSP Mode Behavior:</strong>
+<ul>
+<li>Once active, the UART becomes a transparent link to the BLE characteristics</li>
+<li>Data received from the TX characteristic is forwarded directly to UART as raw bytes (no formatting)</li>
+<li>Data received from UART is forwarded directly to the RX characteristic as raw bytes (no AT command parsing)</li>
+<li>AT command parsing is disabled while VSP mode is active</li>
+<li>Normal GATT messages (e.g., <code>GATTWR</code>, <code>GATTSUB</code>) are suppressed in VSP mode</li>
+<li>Only error messages are shown if something goes wrong</li>
+<li>VSP mode remains active until the connection is disconnected or the subscription is removed</li>
+<li>On disconnect or subscription removal, sends <code>VSP_MODE_INACTIVE id=&lt;slot&gt;,reason=&lt;reason&gt;</code> asynchronously</li>
+<li><strong>UART Break Detection:</strong> If a UART break condition is detected while VSP mode is active, the active VSP connection is automatically disconnected. This provides a way to exit VSP mode by sending a break signal on the UART line.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="ble-peripheral-role-commands">BLE Peripheral Role Commands</h3>
+<p>Commands for acting as a peripheral: compose advertising data, host services, and manage server-side behavior.</p>
+<h4 id="advertising-commands">Advertising Commands</h4>
+<p>Build, save, load, and start/stop legacy (1M) advertising with optional scan response data.</p>
+<p><strong>Note on Flags AD Element</strong>: The underlying BLE stack does <strong>not</strong> automatically add the Flags AD element (0x01) to advertisement data. If you need the Flags element (recommended for connectable advertising types like <code>ADV_IND</code> and <code>ADV_DIRECT_IND</code>), you must explicitly add it using <code>AT+ADVADD</code>. The Flags element indicates device discoverability and capabilities. For example, <code>AT+ADVADD ad=0x01,fmt=hex,data=06</code> adds flags indicating general discoverable mode with no BR/EDR support. This is especially important for compatibility with Android devices and other platforms that expect the Flags element in connectable advertisements.</p>
+<ul>
+<li><code>AT+ADVADD [rpt=&lt;adv|scn&gt;][,ad=0x&lt;hex&gt;][,fmt=&lt;hex|asc&gt;],data=&lt;hex&gt;|&quot;&lt;ascii&gt;&quot;</code> - Add an element to advertisement or scan response data
+<ul>
+<li><code>rpt=&lt;adv|scn&gt;</code> - Report type (optional, default: <code>adv</code>)
+<ul>
+<li><code>adv</code> - Add to advertisement data (default)</li>
+<li><code>scn</code> - Add to scan response data</li>
+</ul>
+</li>
+<li><code>ad=0x&lt;hex&gt;</code> - Advertisement data type as a hex byte (mandatory, e.g., <code>ad=0x09</code> for complete local name)
+<ul>
+<li>Common AD types:
+<ul>
+<li><code>0x01</code> - Flags</li>
+<li><code>0x09</code> - Complete local name</li>
+<li><code>0x0A</code> - TX power level</li>
+<li><code>0x07</code> - Complete 128-bit UUIDs</li>
+<li><code>0xFF</code> - Manufacturer-specific data</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><code>fmt=&lt;hex|asc&gt;</code> - Data format (optional, default: <code>hex</code>)
+<ul>
+<li><code>hex</code> - Data is provided as a hex string (e.g., <code>data=30313233</code>)</li>
+<li><code>asc</code> - Data is provided as an ASCII string in double quotes (e.g., <code>data=&quot;0123&quot;</code>)</li>
+</ul>
+</li>
+<li><code>data=&lt;hex&gt;</code> or <code>data=&quot;&lt;ascii&gt;&quot;</code> - Data payload (mandatory)
+<ul>
+<li>For <code>fmt=hex</code> (default): ASCII hex string (e.g., <code>data=30313233</code> for bytes 0x30, 0x31, 0x32, 0x33)</li>
+<li>For <code>fmt=asc</code>: ASCII string in double quotes (e.g., <code>data=&quot;MyDevice&quot;</code>)</li>
+</ul>
+</li>
+<li>Multiple parameters are separated by commas</li>
+<li>Returns <code>OK,idx=&lt;n&gt;</code> if the element was successfully added, where <code>&lt;n&gt;</code> is the 0-based index of the added element</li>
+<li>Returns <code>ERROR</code> on invalid parameters, data too long, or buffer full</li>
+<li>Can be called multiple times to build up advertisement and scan response data</li>
+<li>Maximum 10 elements per report type (advertisement or scan response)</li>
+<li>Maximum 253 bytes per element (extended advertising support)</li>
+<li>The returned index can be used with <code>AT+ADVCHANGE</code> to modify the element later</li>
+<li>Example: <code>AT+ADVADD rpt=adv,ad=0x09,fmt=asc,data=&quot;MyDevice&quot;</code> adds complete local name &quot;MyDevice&quot; to advertisement data and returns <code>OK,idx=0</code></li>
+<li>Example: <code>AT+ADVADD ad=0x01,fmt=hex,data=06</code> adds flags (0x06 = general discoverable, no BR/EDR) to advertisement data and returns <code>OK,idx=1</code></li>
+<li>Example: <code>AT+ADVADD rpt=scn,ad=0x09,fmt=asc,data=&quot;More Info&quot;</code> adds complete local name &quot;More Info&quot; to scan response data and returns <code>OK,idx=0</code></li>
+</ul>
+</li>
+<li><code>AT+ADVCHANGE rpt=&lt;adv|scn&gt;,idx=&lt;n&gt;[,fmt=&lt;hex|asc&gt;],data=&lt;hex&gt;|&quot;&lt;ascii&gt;&quot;</code> - Modify an existing advertisement or scan response element by index
+<ul>
+<li><code>rpt=&lt;adv|scn&gt;</code> - Report type (mandatory)
+<ul>
+<li><code>adv</code> - Modify element in advertisement data</li>
+<li><code>scn</code> - Modify element in scan response data</li>
+</ul>
+</li>
+<li><code>idx=&lt;n&gt;</code> - Element index (mandatory, 0-based, returned by <code>AT+ADVADD</code>)</li>
+<li><code>fmt=&lt;hex|asc&gt;</code> - Data format (optional, default: <code>hex</code>)
+<ul>
+<li><code>hex</code> - Data is provided as a hex string (e.g., <code>data=30313233</code>)</li>
+<li><code>asc</code> - Data is provided as an ASCII string in double quotes (e.g., <code>data=&quot;0123&quot;</code>)</li>
+</ul>
+</li>
+<li><code>data=&lt;hex&gt;</code> or <code>data=&quot;&lt;ascii&gt;&quot;</code> - New data payload (mandatory)
+<ul>
+<li><strong>Important</strong>: The data length must exactly match the original data length from <code>AT+ADVADD</code></li>
+<li>The AD type and data length cannot be changed, only the data bytes</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> if the element was successfully modified</li>
+<li>Returns <code>ERROR</code> on invalid parameters, index out of bounds, or data length mismatch</li>
+<li>The index becomes invalid if <code>AT+ADVCLR</code> is called for the respective report type</li>
+<li>Example: <code>AT+ADVCHANGE rpt=adv,idx=0,fmt=asc,data=&quot;NewName&quot;</code> modifies the element at index 0 in advertisement data (must be same length as original)</li>
+<li>Example: <code>AT+ADVCHANGE rpt=adv,idx=1,fmt=hex,data=07</code> modifies the element at index 1 in advertisement data (must be same length as original)</li>
+</ul>
+</li>
+<li><code>AT+ADVCLR [rpt=&lt;adv|scn&gt;]</code> - Clear advertisement and/or scan response data
+<ul>
+<li><code>rpt=&lt;adv|scn&gt;</code> - Optional report type to clear (if omitted, clears both)
+<ul>
+<li><code>adv</code> - Clear only advertisement data</li>
+<li><code>scn</code> - Clear only scan response data</li>
+<li>If omitted, clears both advertisement and scan response data</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> if the data was successfully cleared</li>
+<li>Returns <code>ERROR</code> on invalid parameters</li>
+<li>Example: <code>AT+ADVCLR</code> clears both advertisement and scan response data</li>
+<li>Example: <code>AT+ADVCLR rpt=adv</code> clears only advertisement data</li>
+<li>Example: <code>AT+ADVCLR rpt=scn</code> clears only scan response data</li>
+</ul>
+</li>
+<li><code>AT+ADVSTART type=&lt;ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND&gt;,int=&lt;n&gt;</code> - Start BLE legacy advertising (1M) with composed data
+<ul>
+<li><code>type=&lt;ADV_IND|ADV_DIRECT_IND|ADV_SCAN_IND|ADV_NONCONN_IND&gt;</code> - Advertising type (mandatory)
+<ul>
+<li><code>ADV_IND</code> - Connectable undirected advertising (general discoverable, connectable)</li>
+<li><code>ADV_DIRECT_IND</code> - Connectable directed advertising (directed to specific device, uses fast interval)</li>
+<li><code>ADV_SCAN_IND</code> - Scannable undirected advertising (scannable but not connectable)</li>
+<li><code>ADV_NONCONN_IND</code> - Non-connectable undirected advertising (neither connectable nor scannable)</li>
+</ul>
+</li>
+<li><code>int=&lt;n&gt;</code> - Advertising interval in milliseconds (mandatory, range: 20-10240ms)
+<ul>
+<li>The interval is converted to BLE units (0.625ms) internally</li>
+<li>Values below 20ms are clamped to 20ms</li>
+<li>Values above 10240ms are clamped to 10240ms</li>
+<li>For <code>ADV_DIRECT_IND</code>, the interval is automatically set to fast advertising values</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> if advertising started successfully</li>
+<li>Returns <code>ERROR</code> on invalid parameters, missing data, or if advertising fails to start</li>
+<li>Uses the advertisement and scan response data previously composed with <code>AT+ADVADD</code></li>
+<li>If no advertisement data has been added, advertising will start with empty data</li>
+<li>Example: <code>AT+ADVSTART type=ADV_IND,int=100</code> starts connectable undirected advertising with 100ms interval on 1M PHY</li>
+<li>Example: <code>AT+ADVSTART type=ADV_NONCONN_IND,int=500,phy=lecoded</code> starts non-connectable advertising on LE Coded PHY (if supported)</li>
+</ul>
+</li>
+<li><code>AT+ADVSTOP</code> - Stop BLE advertising
+<ul>
+<li>No parameters required</li>
+<li>Returns <code>OK</code> if advertising was stopped successfully</li>
+<li>Returns <code>ERROR</code> if advertising was not active or if stopping failed</li>
+<li>Example: <code>AT+ADVSTOP</code> stops the currently active advertising</li>
+<li>Stops both legacy and any active extended advertising instances (acts as a global stop)</li>
+</ul>
+</li>
+<li><code>AT+ADVRESTART</code> - Stop and restart BLE advertising with previous parameters
+<ul>
+<li>No parameters required</li>
+<li>Uses the last <code>type</code> and <code>int</code> values from the most recent <code>AT+ADVSTART</code> command</li>
+<li>Returns <code>OK</code> if advertising was successfully restarted</li>
+<li>Returns <code>ERROR</code> if no previous advertising parameters are available (e.g., if <code>AT+ADVSTART</code> was never called)</li>
+<li>This command is useful after modifying advertisement data with <code>AT+ADVCHANGE</code> to apply the changes without needing to remember the previous type and interval</li>
+<li>Example: <code>AT+ADVRESTART</code> stops and restarts advertising with the previous type and interval</li>
+</ul>
+</li>
+<li><code>AT+ADVSAVE [rpt=&lt;adv|scn&gt;]</code> - Save advertisement and/or scan response data to non-volatile storage
+<ul>
+<li><code>rpt=&lt;adv|scn&gt;</code> - Optional report type to save (if omitted, saves both)
+<ul>
+<li><code>adv</code> - Save only advertisement data</li>
+<li><code>scn</code> - Save only scan response data</li>
+<li>If omitted, saves both advertisement and scan response data</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> if the data was successfully saved</li>
+<li>Returns <code>ERROR</code> on failure (e.g., storage error, data too large)</li>
+<li>The saved data persists across power cycles and can be loaded with <code>AT+ADVLOAD</code></li>
+<li>Data is stored in binary format for efficiency</li>
+<li>Example: <code>AT+ADVSAVE</code> saves both advertisement and scan response data</li>
+<li>Example: <code>AT+ADVSAVE rpt=adv</code> saves only advertisement data</li>
+<li>Example: <code>AT+ADVSAVE rpt=scn</code> saves only scan response data</li>
+</ul>
+</li>
+<li><code>AT+ADVLOAD [rpt=&lt;adv|scn&gt;]</code> - Load advertisement and/or scan response data from non-volatile storage
+<ul>
+<li><code>rpt=&lt;adv|scn&gt;</code> - Optional report type to load (if omitted, loads both)
+<ul>
+<li><code>adv</code> - Load only advertisement data</li>
+<li><code>scn</code> - Load only scan response data</li>
+<li>If omitted, loads both advertisement and scan response data</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> if the data was successfully loaded</li>
+<li>Returns <code>ERROR</code> if the saved data was not found or if deserialization failed</li>
+<li>Loaded data replaces the current in-memory advertisement/scan response data</li>
+<li>Returns <code>ERROR</code> if the requested report type is not found in storage</li>
+<li>When loading both (<code>rpt</code> omitted), returns <code>ERROR</code> if advertisement data is not found (scan response is optional)</li>
+<li>Example: <code>AT+ADVLOAD</code> loads both advertisement and scan response data</li>
+<li>Example: <code>AT+ADVLOAD rpt=adv</code> loads only advertisement data</li>
+<li>Example: <code>AT+ADVLOAD rpt=scn</code> loads only scan response data</li>
+</ul>
+</li>
+<li><code>AT+ADVDEL [rpt=&lt;adv|scn&gt;]</code> - Delete saved advertisement and/or scan response data from non-volatile storage
+<ul>
+<li><code>rpt=&lt;adv|scn&gt;</code> - Optional report type to delete (if omitted, deletes both)
+<ul>
+<li><code>adv</code> - Delete only advertisement data</li>
+<li><code>scn</code> - Delete only scan response data</li>
+<li>If omitted, deletes both advertisement and scan response data</li>
+</ul>
+</li>
+<li>Returns <code>OK</code> if the data was successfully deleted (or if it didn't exist)</li>
+<li>This command removes the saved data from non-volatile storage</li>
+<li>The currently composed advertisement/scan response data in memory is not affected</li>
+<li>Example: <code>AT+ADVDEL</code> deletes both saved advertisement and scan response data</li>
+<li>Example: <code>AT+ADVDEL rpt=adv</code> deletes only saved advertisement data</li>
+<li>Example: <code>AT+ADVDEL rpt=scn</code> deletes only saved scan response data</li>
+</ul>
+</li>
+</ul>
+<h3 id="extended-advertising-commands">Extended Advertising Commands</h3>
+<p>Dedicated commands for extended advertising sets (coded/1M) without scan response support.</p>
+<ul>
+<li><code>AT+EADVCLR</code> - Clear extended advertisement data</li>
+<li><code>AT+EADVADD ad=0x&lt;hex&gt;,data=&lt;hex|&quot;ascii&quot;&gt;</code> - Add an AD element (no scan response supported in connectable ext adv)</li>
+<li><code>AT+EADVCHANGE idx=&lt;n&gt;,data=&lt;hex|&quot;ascii&quot;&gt;</code> - Modify an AD element by index</li>
+<li><code>AT+EADVSTART type=&lt;ADV_IND|ADV_SCAN_IND|ADV_NONCONN_IND&gt;,int=&lt;n&gt;[,phy=1mphy|lecoded]</code> - Start extended advertising (no scan response when connectable)</li>
+<li><code>AT+EADVSTOP</code> - Stop extended advertising
+<ul>
+<li>Only stops the extended advertising set; legacy advertising (if any) continues</li>
+<li>Note: starting extended advertising requires stopping any active legacy advertising first (e.g., via <code>AT+ADVSTOP</code>); otherwise <code>AT+EADVSTART</code> may return <code>ERROR,err=-12</code> (<code>-ENOMEM</code>) because the controller only supports one advertising set at a time</li>
+</ul>
+</li>
+<li>ATS <code>default_phy</code> (string) - Default preferred PHY mask for new connections
+<ul>
+<li>Values: any combination of <code>1mphy</code>, <code>2mphy</code>, <code>lecoded</code> separated by <code>|</code> (e.g., <code>1mphy|lecoded</code>)</li>
+<li>Default: <code>1mphy|2mphy|lecoded</code> (no preference)</li>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>phy=&lt;1mphy|2mphy|lecoded&gt;</code> - PHY to request (mandatory)
+<ul>
+<li><code>1mphy</code> - 1M PHY (1 Mbps data rate)</li>
+<li><code>2mphy</code> - 2M PHY (2 Mbps data rate, requires <code>CONFIG_BT_CTLR_PHY_2M</code>)</li>
+<li><code>lecoded</code> - LE Coded PHY (extended range with FEC, requires <code>CONFIG_BT_CTLR_PHY_CODED</code>)</li>
+</ul>
+</li>
+<li>Only accepts PHYs that are supported by the hardware (check with <code>AT I phys</code> to see supported PHYs)</li>
+<li>Returns <code>OK</code> immediately if the request was initiated, <code>ERROR</code> if the connection doesn't exist, PHY is invalid, or PHY is not supported by hardware</li>
+<li>PHY update is asynchronous; the actual negotiated PHY may differ if the peer doesn't support the requested PHY</li>
+<li>When the update completes, a <code>PHY_CHANGED id=&lt;slot&gt;,tx_phy=&lt;phy&gt;,rx_phy=&lt;phy&gt;</code> event is sent with the negotiated PHY values (<code>1mphy</code>, <code>2mphy</code>, or <code>lecoded</code>)</li>
+<li>The actual PHY can also be queried using <code>AT+CONPARM id=&lt;slot&gt;,phy_tx</code> and <code>AT+CONPARM id=&lt;slot&gt;,phy_rx</code> after the update completes</li>
+<li>Example: <code>AT+REQPHY id=0,phy=2mphy</code> requests 2M PHY update; if the peer supports 2M, you'll receive <code>PHY_CHANGED id=0,tx_phy=2,rx_phy=2</code></li>
+</ul>
+</li>
+<li><code>AT+CONPARM id=&lt;slot&gt;,&lt;param&gt;</code> - Get actual connection parameter value for an active BLE connection
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index (mandatory)</li>
+<li><code>&lt;param&gt;</code> - Parameter name (mandatory, case-insensitive)</li>
+<li>Returns the actual negotiated/current value of the specified parameter (not the configured value)</li>
+<li>Available parameters (names aligned with ATS settings):
+<ul>
+<li><code>mtu_size</code> - Current MTU size (in bytes, default: 23 if not exchanged)</li>
+<li><code>conn_int</code> - Connection interval (in units of 1.25ms)</li>
+<li><code>slave_latency</code> - Slave latency (number of connection events that can be skipped)</li>
+<li><code>sup_timeout</code> - Supervision timeout (in units of 10ms)</li>
+<li><code>phy_tx</code> - TX PHY (<code>1mphy</code>, <code>2mphy</code>, or <code>lecoded</code>) - only available if <code>CONFIG_BT_USER_PHY_UPDATE</code> is enabled</li>
+<li><code>phy_rx</code> - RX PHY (<code>1mphy</code>, <code>2mphy</code>, or <code>lecoded</code>) - only available if <code>CONFIG_BT_USER_PHY_UPDATE</code> is enabled</li>
+<li><code>data_len_tx</code> - TX data length (in bytes) - only available if <code>CONFIG_BT_USER_DATA_LEN_UPDATE</code> is enabled</li>
+<li><code>data_len_rx</code> - RX data length (in bytes) - only available if <code>CONFIG_BT_USER_DATA_LEN_UPDATE</code> is enabled</li>
+</ul>
+</li>
+<li>Returns the parameter value as a string, or <code>ERROR</code> if the connection doesn't exist or the parameter is invalid/not available</li>
+<li>Example: <code>AT+CONPARM id=0,mtu_size</code> returns the current MTU (e.g., <code>65</code> or <code>517</code>)</li>
+<li>Example: <code>AT+CONPARM id=0,conn_int</code> returns the connection interval (e.g., <code>24</code> = 30ms)</li>
+<li>Example: <code>AT+CONPARM id=0,slave_latency</code> returns the slave latency (e.g., <code>0</code>)</li>
+<li>Example: <code>AT+CONPARM id=0,sup_timeout</code> returns the supervision timeout (e.g., <code>400</code> = 4000ms)</li>
+</ul>
+</li>
+</ul>
+<h4 id="gatt-server-commands">GATT Server Commands</h4>
+<p>Compose and register services/characteristics/descriptors hosted by ZAPHOD, and update values/CCCs.</p>
+<ul>
+<li><code>AT+GATTSADD type=&lt;svc|char|desc&gt;,[svc=&lt;n&gt;,[char=&lt;m&gt;]],uuid=&lt;uuid&gt;,len=&lt;n&gt;[,props=&lt;rd|wrc|wrr|not|ind&gt;]</code> - Add a service, characteristic, or descriptor to the GATT server composition
+<ul>
+<li><strong>Two-phase approach</strong>: Services are first composed in memory, then registered with <code>AT+GATTSREG</code></li>
+<li><code>type=&lt;svc|char|desc&gt;</code> - Type of GATT element to add (mandatory)
+<ul>
+<li><code>svc</code> - Add a primary service</li>
+<li><code>char</code> - Add a characteristic to a service</li>
+<li><code>desc</code> - Add a descriptor to a characteristic</li>
+</ul>
+</li>
+<li><code>svc=&lt;n&gt;</code> - Service index (required for <code>char</code> and <code>desc</code> types)
+<ul>
+<li>Must reference an existing service that was previously added</li>
+<li>Service must not be registered yet (must call <code>AT+GATTSREG</code> after composition is complete)</li>
+</ul>
+</li>
+<li><code>char=&lt;m&gt;</code> - Characteristic index (required for <code>desc</code> type)
+<ul>
+<li>Must reference an existing characteristic within the specified service</li>
+</ul>
+</li>
+<li><code>uuid=&lt;uuid&gt;</code> - UUID of the element (mandatory)
+<ul>
+<li>16-bit UUID: 4 hex digits (e.g., <code>1800</code> or <code>0x1800</code>)</li>
+<li>128-bit UUID: 32 hex digits (e.g., <code>569a1101b87f490c92cb11ba5ea5167c</code>)</li>
+</ul>
+</li>
+<li><code>len=&lt;n&gt;</code> - Value length in bytes (mandatory for <code>char</code> and <code>desc</code> types)
+<ul>
+<li>Must be greater than 0</li>
+<li>Maximum value depends on MTU (typically 20-512 bytes)</li>
+</ul>
+</li>
+<li><code>props=&lt;rd|wrc|wrr|not|ind&gt;</code> - Characteristic properties (required for <code>char</code> type, pipe-separated)
+<ul>
+<li><code>rd</code> - Readable (BT_GATT_CHRC_READ)</li>
+<li><code>wrc</code> - Write with response (BT_GATT_CHRC_WRITE)</li>
+<li><code>wrr</code> - Write without response (BT_GATT_CHRC_WRITE_WITHOUT_RESP)</li>
+<li><code>not</code> - Notifications (BT_GATT_CHRC_NOTIFY) - automatically adds CCCD descriptor</li>
+<li><code>ind</code> - Indications (BT_GATT_CHRC_INDICATE) - automatically adds CCCD descriptor</li>
+<li>Multiple properties can be combined (e.g., <code>rd|wrc|not</code>)</li>
+<li>At least one property must be specified</li>
+</ul>
+</li>
+<li><strong>Returns</strong>:
+<ul>
+<li>For service: <code>OK,svc=&lt;n&gt;</code> where <code>&lt;n&gt;</code> is the service index (0-based)</li>
+<li>For characteristic: <code>OK,svc=&lt;n&gt;,char=&lt;m&gt;</code> where <code>&lt;m&gt;</code> is the characteristic index within the service (0-based)</li>
+<li>For descriptor: <code>OK,svc=&lt;n&gt;,char=&lt;m&gt;,desc=&lt;k&gt;</code> where <code>&lt;k&gt;</code> is the descriptor index within the characteristic (0-based)</li>
+</ul>
+</li>
+<li><strong>Sanity checks</strong>:
+<ul>
+<li>Characteristic can only be added if the specified service exists</li>
+<li>Descriptor can only be added if the specified service and characteristic exist</li>
+<li>Service must not be registered yet (cannot modify registered services)</li>
+</ul>
+</li>
+<li><strong>Memory</strong>: Uses dynamic memory allocation - no predefined limits</li>
+<li><strong>Examples</strong>:
+<ul>
+<li><code>AT+GATTSADD type=svc,uuid=1800</code> - Add a service with UUID 0x1800 (Generic Access Service), returns <code>OK,svc=0</code></li>
+<li><code>AT+GATTSADD type=char,svc=0,uuid=2A00,len=20,props=rd|not</code> - Add a readable characteristic with notifications to service 0, returns <code>OK,svc=0,char=0</code></li>
+<li><code>AT+GATTSADD type=char,svc=0,uuid=2A01,len=10,props=rd|wrc</code> - Add a readable/writable characteristic to service 0, returns <code>OK,svc=0,char=1</code></li>
+<li><code>AT+GATTSADD type=desc,svc=0,char=0,uuid=2902,len=2</code> - Add a descriptor to characteristic 0 in service 0, returns <code>OK,svc=0,char=0,desc=0</code></li>
+<li><code>AT+GATTSADD type=svc,uuid=569a1101b87f490c92cb11ba5ea5167c</code> - Add a service with 128-bit UUID</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><code>AT+GATTSREG</code> - Register all composed GATT services with the BLE stack
+<ul>
+<li>Registers all services, characteristics, and descriptors that were added with <code>AT+GATTSADD</code></li>
+<li>Services become immediately available to connected BLE clients</li>
+<li>Returns <code>OK</code> if all services were successfully registered</li>
+<li>Returns <code>ERROR</code> if registration fails (e.g., invalid composition, memory error)</li>
+<li><strong>Note</strong>: Once registered, services cannot be modified. To change the GATT table, services must be unregistered first (feature to be implemented)</li>
+<li><strong>Example</strong>: <code>AT+GATTSREG</code> registers all composed services</li>
+</ul>
+</li>
+<li><code>AT+GATTSUPD svc=&lt;n&gt;,char=&lt;n&gt;[,fmt=hex|asc],data=&lt;hex|&quot;ASCII&quot;&gt;</code> - Update a characteristic value on the GATT server
+<ul>
+<li><code>svc=&lt;n&gt;</code> - Service index (from GATT table, mandatory)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service (mandatory)</li>
+<li><code>fmt=hex|asc</code> - Optional format specifier (default: <code>hex</code>)
+<ul>
+<li><code>fmt=hex</code> - Data is provided as an ASCII hex string (e.g., <code>data=010203</code>)</li>
+<li><code>fmt=asc</code> - Data is provided as an ASCII string in double quotes (e.g., <code>data=&quot;Hello World&quot;</code>)</li>
+</ul>
+</li>
+<li><code>data=&lt;hex&gt;</code> or <code>data=&quot;&lt;ASCII&gt;&quot;</code> - Data to update (mandatory)
+<ul>
+<li>For <code>fmt=hex</code> (default): ASCII hex string (e.g., <code>data=010203</code> for bytes 0x01, 0x02, 0x03)</li>
+<li>For <code>fmt=asc</code>: ASCII string in double quotes, can contain spaces (e.g., <code>data=&quot;Hello World&quot;</code>)</li>
+</ul>
+</li>
+<li>The service must be registered (via <code>AT+GATTSREG</code>) before updating characteristic values</li>
+<li>If the characteristic supports notifications or indications, subscribed clients will automatically receive the updated value</li>
+<li>Returns <code>OK</code> on success, <code>ERROR</code> if the service/characteristic is not found, not registered, or if data parsing fails</li>
+<li>Example: <code>AT+GATTSUPD svc=0,char=0,data=010203</code> - Update characteristic 0 in service 0 with hex data</li>
+<li>Example: <code>AT+GATTSUPD svc=0,char=0,fmt=asc,data=&quot;Hello&quot;</code> - Update characteristic 0 in service 0 with ASCII string</li>
+</ul>
+</li>
+</ul>
+<h3 id="nfc-tag-emulation-commands">NFC Tag Emulation Commands</h3>
+<p>Configure and control a simple NFC Type 2 Tag that exposes a single NDEF Text record.</p>
+<p>These commands are only available on builds with <code>CONFIG_ZAPHOD_NFC_T2T=y</code> and <code>CONFIG_NFC_T2T_NRFXLIB=y</code>, on boards that have an NFCT peripheral enabled (e.g., <strong>BL54L15 DVK</strong>, <strong>BL653 DVK</strong>, <strong>BL654 DVK</strong> in this project).</p>
+<ul>
+<li>
+<p><code>AT+NFCADD &lt;text&gt;</code></p>
+</li>
+<li>
+<p><code>AT+NFCADD &quot;text with spaces&quot;</code></p>
+</li>
+<li>
+<p><code>AT+NFCADD type=&lt;text|uri&gt;[,lang=&quot;&lt;cc&gt;&quot;],&lt;payload&gt;</code></p>
+<ul>
+<li>Append a new NFC record to the internal NDEF message.</li>
+<li>If <code>&lt;payload&gt;</code> contains spaces, wrap it in double quotes, for example: <code>AT+NFCADD &quot;Test Hello Universe&quot;</code> or <code>AT+NFCADD type=uri,&quot;https://example.com&quot;</code>.</li>
+<li><code>type=text</code> (default if omitted) creates a well-known TEXT record; <code>type=uri</code> creates a well-known URI record.</li>
+<li>For TEXT records, an optional <code>lang=&quot;&lt;cc&gt;&quot;</code> parameter can be supplied (only when <code>type=text</code> is used) to set a two-character language code (for example, <code>lang=&quot;en&quot;</code>, <code>lang=&quot;de&quot;</code>). If <code>lang=</code> is omitted, <code>&quot;en&quot;</code> is used by default.</li>
+<li>The string is copied into an internal buffer and truncated if it exceeds the maximum supported length (currently 128 bytes per record).</li>
+<li>Returns <code>OK,id=&lt;n&gt;</code> where <code>&lt;n&gt;</code> is the 0-based index of the added record; this index can be used with <code>AT+NFCCHANGE</code>.</li>
+<li>This command only updates the pending records; you must run <code>AT+NFCREG</code> to encode and register them with the NFC library before starting emulation.</li>
+</ul>
+</li>
+<li>
+<p><code>AT+NFCCHANGE id=&lt;n&gt;,&lt;payload&gt;</code></p>
+</li>
+<li>
+<p><code>AT+NFCCHANGE id=&lt;n&gt;,type=&lt;text|uri&gt;,&lt;payload&gt;</code></p>
+<ul>
+<li>Modify an existing NFC record by index (0-based index as returned by <code>AT+NFCADD</code>).</li>
+<li>If <code>type=</code> is provided, the record type is updated to <code>text</code> or <code>uri</code>; otherwise the existing type is preserved and only the payload is replaced.</li>
+<li>The <code>&lt;payload&gt;</code> syntax is the same as for <code>AT+NFCADD</code> (quoted or unquoted string).</li>
+<li>Returns <code>OK</code> on success, <code>ERROR</code> if the index is out of range or invalid.</li>
+</ul>
+</li>
+<li>
+<p><code>AT+NFCCLR</code></p>
+<ul>
+<li>Clear all current NFC records and payload configuration.</li>
+<li>After this, no NDEF records are configured until you call <code>AT+NFCADD</code> (optionally multiple times) and <code>AT+NFCREG</code> again.</li>
+</ul>
+</li>
+<li>
+<p><code>AT+NFCREG</code></p>
+<ul>
+<li>Encode the currently configured record set (one or more TEXT/URI records) into an NDEF message and register it with the NFC Type 2 Tag library.</li>
+<li>Returns <code>OK</code> on success, <code>ERROR</code> if no records are configured or encoding/registration fails.</li>
+</ul>
+</li>
+<li>
+<p><code>AT+NFCSTART</code></p>
+<ul>
+<li>Start NFC Type 2 Tag emulation.</li>
+<li>If a payload has not yet been registered, this command will first attempt to register the current record set (equivalent to <code>AT+NFCREG</code>).</li>
+<li>Once started, bringing a phone or NFC reader into range should trigger the NFC events and the configured records should be visible to the reader.</li>
+</ul>
+</li>
+<li>
+<p><code>AT+NFCSTOP</code></p>
+<ul>
+<li>Stop NFC Type 2 Tag emulation.</li>
+<li>Does not clear the registered payload; you can call <code>AT+NFCSTART</code> again without re-running <code>AT+NFCREG</code> as long as the records have not been cleared.</li>
+</ul>
+</li>
+</ul>
+<h3 id="gpio-runtime-commands-non-persistent">GPIO Runtime Commands (non-persistent)</h3>
+<p>Configure and query GPIOs at runtime without touching persistent ATS settings.</p>
+<ul>
+<li><code>AT+GPIOCFG &lt;ctrl&gt;.&lt;pin&gt;=din|dout|ain|pwm[,pull=up|down|none][,int=hi|lo|both|off][,freq=&lt;hz&gt;]</code>
+<ul>
+<li>Configure a pin on GPIO controller <code>&lt;ctrl&gt;</code> (e.g., <code>gpio1.10</code>).</li>
+<li>Supported now: <code>din</code> (input) with optional <code>pull=up|down|none</code> and optional edge interrupt <code>int=hi|lo|both|off</code>; <code>dout</code> (output). <code>ain</code> and <code>pwm</code> return <code>ERROR</code> on this platform.</li>
+</ul>
+</li>
+<li><code>AT+GPIOGET &lt;ctrl&gt;.&lt;pin&gt;</code>
+<ul>
+<li>For <code>din</code>/<code>dout</code>, returns <code>0</code> or <code>1</code>. Other modes return <code>ERROR</code>.</li>
+</ul>
+</li>
+<li><code>AT+GPIOSET &lt;ctrl&gt;.&lt;pin&gt;=0|1</code>
+<ul>
+<li>For <code>dout</code>, sets the level and returns <code>OK</code>. Other modes return <code>ERROR</code>.
+Notes:</li>
+</ul>
+</li>
+<li>Not stored in NVS; lost on reset.</li>
+<li>Available controllers depend on the board devicetree:</li>
+<li><strong>BL54L15 DVK</strong>: gpio0/gpio1/gpio2/gpio9</li>
+<li><strong>BL652 DVK</strong>: gpio0/gpio1</li>
+<li><strong>BL653 DVK</strong>: gpio0/gpio1</li>
+<li><strong>BL654 DVK</strong>: gpio0/gpio1</li>
+</ul>
+<h3 id="asynchronous-events">Asynchronous Events</h3>
+<p>Unsolicited notifications emitted by the firmware to report link, GATT, VSP, and other status changes.</p>
+<h4 id="connection-events">Connection Events</h4>
+<p>Events about connection lifecycle, updates, and disconnect reasons.</p>
+<ul>
+<li><code>CONNECTED id=&lt;slot&gt;,mac=&lt;addr&gt;</code> - Sent when a connection attempt succeeds</li>
+<li><code>DISCONNECTED id=&lt;slot&gt;,reason=0x&lt;reason&gt;</code> - Sent when a connection is terminated</li>
+<li><code>MTU_CHANGED id=&lt;slot&gt;,mtu=&lt;size&gt;</code> - Sent when MTU exchange completes successfully, indicating the negotiated MTU size (the minimum of what both devices support)</li>
+<li><code>PHY_CHANGED id=&lt;slot&gt;,tx_phy=&lt;phy&gt;,rx_phy=&lt;phy&gt;</code> - Sent when the PHY (Physical Layer) changes for a connection
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index</li>
+<li><code>tx_phy=&lt;phy&gt;</code> - Transmit PHY: <code>1mphy</code> (1 Mbps), <code>2mphy</code> (2 Mbps), or <code>lecoded</code> (Coded PHY)</li>
+<li><code>rx_phy=&lt;phy&gt;</code> - Receive PHY: <code>1mphy</code> (1 Mbps), <code>2mphy</code> (2 Mbps), or <code>lecoded</code> (Coded PHY)</li>
+<li>Example: <code>PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy</code> - PHY updated to 2 Mbps for both transmit and receive</li>
+</ul>
+</li>
+<li><code>Could not initiate connection to &lt;addr&gt; (id=&lt;slot&gt; err=&lt;errorcode&gt;)</code> - Sent when <code>bt_conn_le_create()</code> fails immediately</li>
+<li><code>Could not connect to &lt;addr&gt; (id=&lt;slot&gt; err=&lt;errorcode&gt;)</code> - Sent when the controller reports a failed connection attempt</li>
+</ul>
+<h4 id="gatt-client-events">GATT Client Events</h4>
+<p>Notifications about remote GATT changes relevant to our client role (discoveries, reads, writes, subscriptions).</p>
+<ul>
+<li><code>GATT id=&lt;slot&gt;,status=OK,services=&lt;count&gt;,chars=&lt;count&gt;,descs=&lt;count&gt;</code> (plus the printed GATT table hierarchy and an <code>ENDGATT</code> marker) - Sent when <code>AT+GATTQUERY</code> completes successfully</li>
+<li><code>GATT id=&lt;slot&gt;,status=ERROR,err=&lt;code&gt;</code> - Sent when <code>AT+GATTQUERY</code> fails or is aborted</li>
+<li><code>GATTRD id=&lt;slot&gt;,status=OK,data=&lt;hex&gt;|&quot;&lt;ascii&gt;&quot;</code> - Sent when <code>AT+GATTREAD</code> completes successfully, contains the read data as a hex string or ASCII string in double quotes (depending on <code>fmt</code> parameter)</li>
+<li><code>GATTRD id=&lt;slot&gt;,status=ERROR,err=&lt;code&gt;</code> - Sent when <code>AT+GATTREAD</code> fails</li>
+<li><code>GATTWR id=&lt;slot&gt;,status=OK</code> - Sent when <code>AT+GATTWRITE</code> completes successfully</li>
+<li><code>GATTWR id=&lt;slot&gt;,status=ERROR,err=&lt;code&gt;</code> - Sent when <code>AT+GATTWRITE</code> fails</li>
+<li><code>GATTSUB id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,status=SUB,type=&lt;mode&gt;</code> - Sent when <code>AT+GATTSUB</code> enables notifications/indications</li>
+<li><code>GATTSUB id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,status=ERROR,err=&lt;code&gt;</code> - Sent when a subscription attempt fails</li>
+<li><code>GATTN id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,type=&lt;mode&gt;,data=&lt;hex|&quot;ascii&quot;&gt;</code> - Sent when a subscribed characteristic produces a notification or indication (format depends on <code>fmt</code> when subscribing)</li>
+<li><code>GATTN id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,status=UNSUB</code> - Sent when a subscription is removed (either locally or by the peer)</li>
+</ul>
+<h4 id="gatt-server-events">GATT Server Events</h4>
+<p>Notifications when peers interact with our hosted attributes (reads/writes/CCCs).</p>
+<ul>
+<li>
+<p><code>GATTSWR id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,desc=&lt;n&gt;],wr=&lt;wrc|wrr&gt;,data=&lt;hex&gt;</code> - Sent when a GATT client writes to a characteristic or descriptor on the GATT server</p>
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index where the write occurred</li>
+<li><code>svc=&lt;n&gt;</code> - Service index (from GATT table)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service</li>
+<li><code>desc=&lt;n&gt;</code> - Optional descriptor index within the characteristic (only present for descriptor writes)</li>
+<li><code>wr=&lt;wrc|wrr&gt;</code> - Write type: <code>wrc</code> for write command (write without response), <code>wrr</code> for write request (write with response)</li>
+<li><code>data=&lt;hex&gt;</code> - The written data as a hexadecimal string</li>
+<li>Example: <code>GATTSWR id=0,svc=0,char=1,wr=wrr,data=010203</code> - Write request to characteristic 1 in service 0</li>
+<li>Example: <code>GATTSWR id=0,svc=0,char=1,desc=0,wr=wrc,data=FF00</code> - Write command to descriptor 0 of characteristic 1 in service 0</li>
+</ul>
+</li>
+<li>
+<p><code>GATTSRD id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,desc=&lt;n&gt;],data=&lt;hex&gt;</code> - Sent when a GATT client reads a characteristic or descriptor on the GATT server (only if <code>gattsrd_event</code> setting is enabled)</p>
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index where the read occurred</li>
+<li><code>svc=&lt;n&gt;</code> - Service index (from GATT table)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service</li>
+<li><code>desc=&lt;n&gt;</code> - Optional descriptor index within the characteristic (only present for descriptor reads)</li>
+<li><code>data=&lt;hex&gt;</code> - The data that was read, in hex format (full characteristic/descriptor value, up to 512 bytes)</li>
+<li>Example: <code>GATTSRD id=0,svc=0,char=1,data=010203</code> - Read from characteristic 1 in service 0</li>
+<li>Example: <code>GATTSRD id=0,svc=0,char=1,desc=0,data=FF00</code> - Read from descriptor 0 of characteristic 1 in service 0</li>
+</ul>
+</li>
+<li>
+<p><code>GATTSN id=&lt;slot&gt;,svc=&lt;n&gt;,char=&lt;n&gt;,action=&lt;sub|unsub&gt;,type=&lt;none|not|ind&gt;</code> - Sent when a GATT client subscribes to or unsubscribes from notifications or indications for a characteristic</p>
+<ul>
+<li><code>id=&lt;slot&gt;</code> - Connection slot index</li>
+<li><code>svc=&lt;n&gt;</code> - Service index (from GATT table)</li>
+<li><code>char=&lt;n&gt;</code> - Characteristic index within the service</li>
+<li><code>action=&lt;sub|unsub&gt;</code> - Action: <code>sub</code> for subscribe, <code>unsub</code> for unsubscribe</li>
+<li><code>type=&lt;none|not|ind&gt;</code> - Subscription type: <code>none</code> for disabled, <code>not</code> for notifications, <code>ind</code> for indications</li>
+<li>Example: <code>GATTSN id=0,svc=0,char=0,action=sub,type=not</code> - Client subscribed to notifications for characteristic 0 in service 0</li>
+<li>Example: <code>GATTSN id=0,svc=0,char=0,action=unsub,type=ind</code> - Client unsubscribed from indications for characteristic 0 in service 0</li>
+</ul>
+</li>
+</ul>
+<h4 id="pairingbonding-events">Pairing/Bonding Events</h4>
+<p>Status of pairing security procedures and bond storage actions.</p>
+<ul>
+<li><code>PAIRING_SECURITY_CHANGED id=&lt;slot&gt;,mac=&lt;addr&gt;,level=&lt;n&gt;</code> - Sent when security level changes successfully during pairing</li>
+<li><code>PAIRING_SECURITY_CHANGED id=&lt;slot&gt;,mac=&lt;addr&gt;,level=&lt;n&gt;,err=&lt;code&gt;</code> - Sent when security level change fails during pairing</li>
+<li><code>PAIRING_CANCELLED id=&lt;slot&gt;,mac=&lt;addr&gt;</code> - Sent when pairing is cancelled</li>
+<li><code>PAIRING_CONFIRM id=&lt;slot&gt;,mac=&lt;addr&gt;</code> - Sent when Just Works pairing confirmation is required (respond with <code>AT+PAIRRESP id=&lt;slot&gt;,y</code> or <code>AT+PAIRRESP id=&lt;slot&gt;,n</code>)</li>
+<li><code>PAIRING_PASSKEY_DISPLAY id=&lt;slot&gt;,mac=&lt;addr&gt;,passkey=&lt;n&gt;</code> - Sent when a passkey needs to be displayed (6-digit passkey shown, respond with <code>AT+PAIRRESP id=&lt;slot&gt;,y</code> or <code>AT+PAIRRESP id=&lt;slot&gt;,n</code>)</li>
+<li><code>PAIRING_PASSKEY_ENTRY id=&lt;slot&gt;,mac=&lt;addr&gt;</code> - Sent when a passkey needs to be entered (respond with <code>AT+PAIRRESP id=&lt;slot&gt;,passkey=&lt;n&gt;</code>)</li>
+<li><code>PAIRING_PASSKEY_CONFIRM id=&lt;slot&gt;,mac=&lt;addr&gt;,passkey=&lt;n&gt;</code> - Sent when numeric comparison pairing requires confirmation (respond with <code>AT+PAIRRESP id=&lt;slot&gt;,y</code> or <code>AT+PAIRRESP id=&lt;slot&gt;,n</code>)</li>
+<li><code>PAIRING_OOB_REQUEST id=&lt;slot&gt;,mac=&lt;addr&gt;[,oob_type=local|remote|both]</code> - Sent when out-of-band pairing data is required (respond with <code>AT+PAIRRESP id=&lt;slot&gt;,&lt;32hex&gt;</code>)</li>
+<li><code>PAIRING_COMPLETE id=&lt;slot&gt;,mac=&lt;addr&gt;,bonded=yes|no</code> - Sent when pairing completes successfully</li>
+<li><code>PAIRING_FAILED id=&lt;slot&gt;,mac=&lt;addr&gt;,reason=&lt;code&gt;</code> - Sent when pairing fails</li>
+</ul>
+<h4 id="virtual-serial-port-vsp-events">Virtual Serial Port (VSP) Events</h4>
+<p>Indications of VSP mode changes and data-path activity.</p>
+<ul>
+<li><code>VSP_MODE_ACTIVE id=&lt;slot&gt;</code> - Sent when VSP mode is successfully activated after <code>AT+VSPCON</code></li>
+<li><code>VSP_MODE_INACTIVE id=&lt;slot&gt;,reason=&lt;reason&gt;</code> - Sent when VSP mode is deactivated (reasons: <code>disconnected</code>, <code>unsubscribed</code>)</li>
+<li><code>VSP_SVC_NOT_FOUND id=&lt;slot&gt;,expected_uuid=&lt;uuid&gt;</code> - Sent when VSP service UUID is not found in the GATT table</li>
+<li><code>VSP_TX_NOT_FOUND id=&lt;slot&gt;,expected_uuid=&lt;uuid&gt;</code> - Sent when VSP TX characteristic UUID is not found in the VSP service</li>
+<li><code>VSP_RX_NOT_FOUND id=&lt;slot&gt;,expected_uuid=&lt;uuid&gt;</code> - Sent when VSP RX characteristic UUID is not found in the VSP service</li>
+<li><code>VSP_MODE_ERROR id=&lt;slot&gt;,err=&lt;error&gt;</code> - Sent when VSP mode activation fails (e.g., <code>tx_char_no_notify</code>, <code>subscribe_failed</code>)</li>
+<li><code>VSP_AUTOCONNECT_FOUND</code> - Sent when the target MAC address is found during autoconnect scanning (before connection is initiated)</li>
+<li><code>VSP_AUTOCONNECT_TIMEOUT</code> - Sent when autoconnect timeout expires without finding the target MAC address</li>
+</ul>
+<h4 id="gpio-pin-events">GPIO Pin Events</h4>
+<p>Interrupts based on GPIO pin change.</p>
+<ul>
+<li><code>GPIOINT &lt;ctrl&gt;.&lt;pin&gt;=hi|lo</code> - GPIO input interrupt event triggered on configured edge(s)</li>
+</ul>
+<h4 id="nfc-events">NFC Events</h4>
+<p>NFC tag field and read activity when NFC Type 2 Tag emulation is enabled.</p>
+<ul>
+<li><code>NFC FIELD_ON</code> - NFC polling device field detected and the tag has been selected</li>
+<li><code>NFC DATA_READ</code> - The polling device has read the registered NDEF payload</li>
+<li><code>NFC FIELD_OFF</code> - External NFC field has been removed</li>
+<li><code>NFC STOPPED</code> - NFC emulation has been stopped</li>
+</ul>
+<p>These events are only emitted when the <code>nfc_event</code> setting is enabled (<code>ATS nfc_event=y</code>); by default they are suppressed.</p>
+<h3 id="command-format">Command Format</h3>
+<p>Syntax rules and conventions for composing AT commands and parsing responses.</p>
+<ul>
+<li>Commands are terminated with <code>\r</code> (<CR> or carriage return)</li>
+<li>Responses are also terminated with <code>\r</code></li>
+<li>Empty lines are ignored</li>
+<li>Commands are case-insensitive (automatically converted to uppercase)</li>
+<li>Spaces after &quot;AT&quot; are optional (e.g., <code>AT Z</code> and <code>ATZ</code> are equivalent)</li>
+<li>Spaces after &quot;AT&quot; in extended commands are also optional (e.g., <code>AT+HELP</code> and <code>AT +HELP</code> are equivalent)</li>
+<li><strong>A space is required between the command name and any parameters</strong> (e.g., <code>ATI name</code> is valid, but <code>ATIname</code> is not; <code>AT+SCANFILTER rssi=50</code> is valid, but <code>AT+SCANFILTERrssi=50</code> is not)</li>
+<li>Commands that return data (e.g., <code>ATI &lt;name&gt;</code>) do not include an &quot;OK&quot; prefix
+<ul>
+<li>During BLE scanning, advertisement data is output in real-time:</li>
+<li><code>fmt=short</code> (default) emits <code>ADV/SCN: MAC=&lt;address&gt; TYPE=&lt;n&gt; RSSI=&lt;rssi&gt; LEN=&lt;len&gt; [NAME=&quot;&lt;name&gt;&quot;] [DATA=&lt;ad_data&gt;]</code></li>
+<li><code>fmt=ext</code> extends the line with <code>DS=&lt;status&gt; C:&lt;0/1&gt; S:&lt;0/1&gt; D:&lt;0/1&gt; SR:&lt;0/1&gt; E:&lt;0/1&gt; PHY=&lt;primary&gt;/&lt;secondary&gt; INT=&lt;n&gt; SID=&lt;id&gt;</code></li>
+<li><code>TYPE</code> corresponds to the Bluetooth LE address type: <code>0</code> public, <code>1</code> random, <code>2</code> public identity, <code>3</code> random identity</li>
+</ul>
+</li>
+</ul>
+<h2 id="usage-example">Usage Example</h2>
+<ol>
+<li>Connect to the UART at 115200 baud</li>
+<li>Send commands terminated with <code>\r</code>:</li>
+</ol>
+<pre class="hljs"><code><div>AT
+OK
+
+AT I name
+ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations &amp; Devices
+
+AT I board
+BL54L15_DVK
+
+AT I app_ver
+1.0
+
+AT I zep_ver
+4.3.99
+
+AT I ble_mac
+XXXXXXXXXXXX
+
+AT I phys
+1mphy|2mphy|lecoded
+
+AT I max_conn
+8
+
+AT I max_paired
+16
+
+AT I max_mtu
+517
+
+AT+SCAN t=10
+OK
+ADV: MAC=AABBCCDDEEFF RSSI=-45 NAME=&quot;Device Name&quot; DATA=[01:06] [03:10] [09:FF]
+SCN: MAC=AABBCCDDEEFF RSSI=-45 NAME=&quot;Device Name&quot; DATA=[01:06]
+
+AT+SCAN phy=lecoded
+OK
+
+AT+SCAN t=10,phy=both
+OK
+
+AT+SCAN t=5,fmt=ext
+OK
+ADV: MAC=112233445566 RSSI=-58 LEN=12 NAME=&quot;Beacon&quot; DATA=[09:42] DS=0 C:1 S:1 D:0 SR:0 E:0 PHY=1M/- INT=16 SID=0
+
+AT+SCANX
+OK
+
+AT+CONNECT mac=00112233445566
+OK
+
+AT+CONNECT mac=00112233445566,phy=lecoded
+OK
+
+AT+SCANFILTER rssi=50
+OK
+
+AT+SCANFILTER mac=AABBCCDDEEFF
+OK
+
+AT+SCANFILTER rssi=50,mac=AABBCCDDEEFF
+OK
+
+AT+SCANFILTER name=&quot;MyDevice&quot;
+OK
+
+AT+SCANFILTER rssi=50,name=&quot;MyDevice&quot;
+OK
+
+AT+SCANFILTER dups=no
+OK
+
+AT+SCANFILTERX
+OK
+
+AT S scan_interval=?
+96
+
+AT S scan_interval=120
+OK
+
+AT S scan_window=?
+48
+
+AT S scan_window=60
+OK
+
+AT I max_mtu
+517
+
+AT S iocap=?
+justworks
+
+AT S iocap=justworks|passkey_entry|passkey_display
+OK
+
+AT S vsp_svc_uuid=?
+569a1101b87f490c92cb11ba5ea5167c
+
+AT S vsp_tx_uuid=?
+569a2000b87f490c92cb11ba5ea5167c
+
+AT S vsp_rx_uuid=?
+569a2001b87f490c92cb11ba5ea5167c
+
+AT+CONNECT mac=00112233445566
+OK
+CONNECTED id=0,mac=00112233445566
+
+AT+VSPCON mac=00112233445566
+OK
+CONNECTED id=0,mac=00112233445566
+VSP_MODE_ACTIVE id=0
+[VSP mode active - UART is now transparent link to BLE characteristics]
+
+AT+REQMTU id=0
+OK
+
+AT+PAIR id=0
+OK
+PAIRING_SECURITY_CHANGED id=0,mac=00112233445566,level=2
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes
+
+AT S iocap=passkey_entry
+OK
+
+AT+PAIR id=0,level=3
+OK
+PAIRING_PASSKEY_ENTRY id=0,mac=00112233445566
+AT+PAIRRESP id=0,passkey=123456
+OK
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes
+
+AT+BONDLIST
+OK
+BOND mac=00112233445566,type=1
+BONDLIST count=1
+
+AT+BONDDEL mac=00112233445566
+OK
+
+AT+BONDLIST
+OK
+BONDLIST count=0
+
+AT+PAIR id=0
+OK
+PAIRING_CONFIRM id=0,mac=00112233445566
+AT+PAIRRESP id=0,y
+OK
+PAIRING_COMPLETE id=0,mac=00112233445566,bonded=yes
+
+AT+HELP
+OK
+Supported commands:
+  AT
+  AT Z
+  AT I &lt;name&gt;
+  AT+SCAN [t=&lt;n&gt;][,phy=1mphy|lecoded|both][,fmt=short|ext]
+  AT+SCANX
+  AT+SCANFILTER rssi=&lt;n&gt;[,mac=&lt;addr&gt;][,name=&lt;name&gt;][,dups=yes|no]
+  AT+SCANFILTERX
+  AT+CONNECT mac=&lt;addr&gt;[,phy=1mphy|lecoded][,type=0|1]
+  AT+CONNECTX [id=&lt;n&gt;]
+  AT+VSPCON mac=&lt;addr&gt;[,phy=1mphy|lecoded][,type=0|1]
+  AT+PAIR id=&lt;n&gt;[,level=2|3|4]
+  AT+PAIRRESP id=&lt;n&gt;,passkey=&lt;n&gt;|y|Y|n|N|&lt;32hex&gt;
+  AT+BONDDEL mac=&lt;addr&gt;[,type=0|1]
+  AT+BONDLIST
+  AT+GATTQUERY id=&lt;n&gt;
+  AT+GATTREAD id=&lt;n&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,desc=&lt;n&gt;][,fmt=hex|asc]
+  AT+GATTWRITE id=&lt;n&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,desc=&lt;n&gt;][,wr=r|c][,fmt=hex|asc],data=&lt;hex&gt;|\&quot;&lt;ascii&gt;\&quot;
+  AT+GATTSUB id=&lt;n&gt;,svc=&lt;n&gt;,char=&lt;n&gt;[,type=not|ind|both][,fmt=hex|asc]
+  AT+GATTSUBX id=&lt;n&gt;,svc=&lt;n&gt;,char=&lt;n&gt;
+  AT+GATTSADD type=&lt;svc|char|desc&gt;,[svc=&lt;n&gt;,[char=&lt;m&gt;]],uuid=&lt;uuid&gt;,len=&lt;n&gt;[,props=&lt;rd|wrc|wrr|not|ind&gt;]
+  AT+GATTSREG
+  AT+HELP
+
+AT Z
+[Module resets]
+</div></code></pre>
+<p>Note: Commands can be entered with or without spaces after &quot;AT&quot;:</p>
+<ul>
+<li><code>ATZ</code> and <code>AT Z</code> are equivalent</li>
+<li><code>ATI name</code> and <code>AT I name</code> are equivalent</li>
+<li><code>AT+HELP</code> and <code>AT +HELP</code> are equivalent</li>
+</ul>
+<h2 id="hardware">Hardware</h2>
+<h3 id="tested-platforms-and-boards">Tested Platforms and Boards</h3>
+<p>Boards on which ZAPHOD has been built and exercised.</p>
+<h4 id="ezurio-bl54l15-dvk">Ezurio BL54L15 DVK</h4>
+<p>Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.</p>
+<ul>
+<li><strong>Board</strong>: Ezurio BL54L15 DVK (bl54l15_dvk)</li>
+<li><strong>Hex file name</strong>: <code>zaphod_vX.Y.Z_bl54l15_dvk.hex</code></li>
+<li><strong>SoC</strong>: Nordic nRF54L15 (Application MCU)</li>
+<li><strong>UART</strong>: UART0 (mapped to UART30 in devicetree)
+<ul>
+<li><strong>TX</strong>: P0.00 (pin 17)</li>
+<li><strong>RX</strong>: P0.01 (pin 18)</li>
+<li><strong>RTS</strong>: P0.02 (pin 19)</li>
+<li><strong>CTS</strong>: P0.03 (pin 36)</li>
+</ul>
+</li>
+<li><strong>Baud Rate</strong>: 115200</li>
+<li><strong>Flow Control</strong>: Disabled (3-wire UART)</li>
+</ul>
+<h4 id="ezurio-bl652-dvk">Ezurio BL652 DVK</h4>
+<p>Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.</p>
+<ul>
+<li><strong>Board</strong>: Ezurio BL652 DVK (bl652_dvk)</li>
+<li><strong>Hex file name</strong>: <code>zaphod_vX.Y.Z_bl652_dvk.hex</code></li>
+<li><strong>SoC</strong>: Nordic nRF52832</li>
+<li><strong>UART</strong>: UART0
+<ul>
+<li><strong>TX</strong>: P0.06</li>
+<li><strong>RX</strong>: P0.08</li>
+<li><strong>RTS</strong>: P0.05</li>
+<li><strong>CTS</strong>: P0.07</li>
+</ul>
+</li>
+<li><strong>Baud Rate</strong>: 115200</li>
+<li><strong>Flow Control</strong>: Disabled (3-wire UART)</li>
+<li><strong>Note</strong>: Very low-RAM board (64 KB) with minimal configuration (1 connection, very conservative GATT cache). Coded PHY and 2M PHY are not supported by nRF52832 and are disabled.</li>
+</ul>
+<h4 id="ezurio-bl653-dvk">Ezurio BL653 DVK</h4>
+<p>Nordic nRF52833-based DVK; supports coded/2M PHY.</p>
+<ul>
+<li><strong>Board</strong>: Ezurio BL653 DVK (bl653_dvk)</li>
+<li><strong>Hex file name</strong>: <code>zaphod_vX.Y.Z_bl653_dvk.hex</code></li>
+<li><strong>SoC</strong>: Nordic nRF52833</li>
+<li><strong>UART</strong>: UART0
+<ul>
+<li><strong>TX</strong>: P0.06</li>
+<li><strong>RX</strong>: P0.08</li>
+<li><strong>RTS</strong>: P0.05</li>
+<li><strong>CTS</strong>: P0.07</li>
+</ul>
+</li>
+<li><strong>Baud Rate</strong>: 115200</li>
+<li><strong>Flow Control</strong>: Disabled (3-wire UART)</li>
+<li><strong>Note</strong>: Low-RAM board with reduced configuration (2 connections, smaller GATT cache)</li>
+</ul>
+<h4 id="ezurio-bl654-dvk">Ezurio BL654 DVK</h4>
+<p>Nordic nRF52840-based DVK; supports coded/2M PHY with more resources.</p>
+<ul>
+<li><strong>Board</strong>: Ezurio BL654 DVK (bl654_dvk)</li>
+<li><strong>Hex file name</strong>: <code>zaphod_vX.Y.Z_bl654_dvk.hex</code></li>
+<li><strong>SoC</strong>: Nordic nRF52840</li>
+<li><strong>UART</strong>: UART0
+<ul>
+<li><strong>TX</strong>: P0.06</li>
+<li><strong>RX</strong>: P0.08</li>
+<li><strong>RTS</strong>: P0.05</li>
+<li><strong>CTS</strong>: P0.07</li>
+</ul>
+</li>
+<li><strong>Baud Rate</strong>: 115200</li>
+<li><strong>Flow Control</strong>: Disabled (3-wire UART)</li>
+</ul>
+<h4 id="ezurio-bl654-usb-dongle">Ezurio BL654 USB Dongle</h4>
+<p>Nordic nRF52840-based USB dongle; supports coded/2M PHY with USB CDC ACM interface.</p>
+<ul>
+<li><strong>Board</strong>: Ezurio BL654 USB (bl654_usb)</li>
+<li><strong>Hex file name</strong>: <code>zaphod_vX.Y.Z_bl654_usb.hex</code></li>
+<li><strong>SoC</strong>: Nordic nRF52840</li>
+<li><strong>Interface</strong>: USB CDC ACM (virtual serial port)
+<ul>
+<li>Uses native USB interface (no hardware UART for AT commands)</li>
+<li>Enumerates as USB CDC ACM device</li>
+<li>VID: 0x2fe3 (Ezurio), PID: 0x0100</li>
+<li>Product: &quot;ZAPHOD USB CDC ACM&quot;</li>
+</ul>
+</li>
+<li><strong>Note</strong>: This board uses USB CDC ACM for the AT command interface instead of hardware UART. The USB device enumerates automatically when connected to a host, and DCD/DSR signals are automatically managed.</li>
+</ul>
+<h2 id="project-structure">Project Structure</h2>
+<pre class="hljs"><code><div>ZAPHOD/
+├── boards/
+│   ├── bl54l15_dvk_nrf54l15_cpuapp.overlay  # Devicetree overlay for BL54L15 DVK
+│   ├── bl652_dvk_nrf52832.overlay            # Devicetree overlay for BL652 DVK
+│   ├── bl653_dvk_nrf52833.overlay            # Devicetree overlay for BL653 DVK
+│   ├── bl654_dvk_nrf52840.overlay            # Devicetree overlay for BL654 DVK
+│   ├── bl654_usb_nrf52840.conf               # Board config for BL654 USB
+│   └── bl654_usb_nrf52840.overlay             # Devicetree overlay for BL654 USB
+├── src/
+│   ├── main.c          # Main application and command processing
+│   ├── at_uart.c       # UART driver with interrupt handling
+│   ├── at_uart.h       # UART API header
+│   ├── at_ble.c        # BLE scanning implementation
+│   ├── at_ble.h        # BLE API header
+│   ├── at_settings.c   # Settings storage implementation
+│   └── at_settings.h   # Settings API header
+├── CMakeLists.txt      # Build configuration
+├── prj.conf            # Kconfig options
+└── README.md           # This file
+</div></code></pre>
+<h2 id="configuration">Configuration</h2>
+<p>Key Kconfig options in <code>prj.conf</code>:</p>
+<ul>
+<li><code>CONFIG_SERIAL=y</code> - Serial driver support</li>
+<li><code>CONFIG_UART_INTERRUPT_DRIVEN=y</code> - Interrupt-driven UART</li>
+<li><code>CONFIG_RING_BUFFER=y</code> - Ring buffer support</li>
+<li><code>CONFIG_LOG=y</code> - Logging support</li>
+<li><code>CONFIG_REBOOT=y</code> - Reboot subsystem support (required for ATZ command)</li>
+<li><code>CONFIG_BOOT_BANNER=n</code> - Disable Zephyr boot banner message</li>
+<li><code>CONFIG_BT=y</code> - Bluetooth support</li>
+<li><code>CONFIG_BT_OBSERVER=y</code> - BLE observer/scanning support</li>
+<li><code>CONFIG_BT_EXT_ADV=y</code> - Enabled for extended advertising support</li>
+<li><code>CONFIG_BT_SCAN_WITH_IDENTITY=n</code> - Disable scan with identity (not needed for this app)</li>
+<li><code>CONFIG_BT_CTLR_PHY_CODED=y</code> - Enable LE Coded PHY support</li>
+<li><code>CONFIG_BT_CTLR_PHY_2M=y</code> - Enable 2M PHY support</li>
+<li><code>CONFIG_BT_MAX_CONN=2</code> - Maximum number of simultaneous BLE connections handled via AT commands</li>
+<li><code>CONFIG_SETTINGS=y</code> - Settings subsystem for non-volatile storage</li>
+<li><code>CONFIG_SETTINGS_NVS=y</code> - Use NVS (Non-Volatile Storage) backend for settings</li>
+<li><code>CONFIG_NVS=y</code> - NVS driver support</li>
+</ul>
+<h2 id="building-and-flashing">Building and Flashing</h2>
+<h3 id="prerequisites">Prerequisites</h3>
+<p>Tools and environment needed before building/flashing ZAPHOD.</p>
+<ul>
+<li>Zephyr RTOS development environment</li>
+<li>West tool</li>
+<li>Python virtual environment (if using venv)</li>
+</ul>
+<h3 id="build">Build</h3>
+<p>Commands and options to configure and compile the firmware for supported boards.</p>
+<p>For NFC-enabled builds (e.g. BL54L15 DVK, BL653 DVK, BL654 DVK), you must point Zephyr to Nordic's nrfxlib NFC module before building:</p>
+<pre class="hljs"><code><div><span class="hljs-built_in">export</span> NRF_NCS_BASE=/opt/nordic/ncs/v3.1.1
+<span class="hljs-built_in">export</span> ZEPHYR_EXTRA_MODULES=<span class="hljs-string">"<span class="hljs-variable">$NRF_NCS_BASE</span>/nrfxlib"</span>
+<span class="hljs-built_in">export</span> ZEPHYR_NRFXLIB_CMAKE_DIR=<span class="hljs-string">"<span class="hljs-variable">$NRF_NCS_BASE</span>/nrfxlib"</span>
+</div></code></pre>
+<p>For BL54L15 DVK:</p>
+<pre class="hljs"><code><div><span class="hljs-built_in">cd</span> /path/to/zephyrproject
+<span class="hljs-built_in">source</span> .venv/bin/activate  <span class="hljs-comment"># If using venv</span>
+west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
+</div></code></pre>
+<p>For BL652 DVK:</p>
+<pre class="hljs"><code><div><span class="hljs-built_in">cd</span> /path/to/zephyrproject
+<span class="hljs-built_in">source</span> .venv/bin/activate  <span class="hljs-comment"># If using venv</span>
+west build -p always -b bl652_dvk myprojects/ZAPHOD
+</div></code></pre>
+<p>For BL653 DVK:</p>
+<pre class="hljs"><code><div><span class="hljs-built_in">cd</span> /path/to/zephyrproject
+<span class="hljs-built_in">source</span> .venv/bin/activate  <span class="hljs-comment"># If using venv</span>
+west build -p always -b bl653_dvk myprojects/ZAPHOD
+</div></code></pre>
+<p>For BL654 DVK:</p>
+<pre class="hljs"><code><div><span class="hljs-built_in">cd</span> /path/to/zephyrproject
+<span class="hljs-built_in">source</span> .venv/bin/activate  <span class="hljs-comment"># If using venv</span>
+west build -p always -b bl654_dvk myprojects/ZAPHOD
+</div></code></pre>
+<p>For BL654 USB Dongle:</p>
+<pre class="hljs"><code><div><span class="hljs-built_in">cd</span> /path/to/zephyrproject
+<span class="hljs-built_in">source</span> .venv/bin/activate  <span class="hljs-comment"># If using venv</span>
+west build -p always -b bl654_usb myprojects/ZAPHOD
+</div></code></pre>
+<h3 id="flash">Flash</h3>
+<p>How to program the built image onto target hardware.</p>
+<p>For most boards (BL54L15 DVK, BL652 DVK, BL653 DVK, BL654 DVK):</p>
+<pre class="hljs"><code><div>west flash
+</div></code></pre>
+<h4 id="bl654-usb-dongle---special-flashing-instructions">BL654 USB Dongle - Special Flashing Instructions</h4>
+<p>The BL654 USB dongle does not have a built-in SWD debugger and uses a preloaded bootloader instead. Flashing requires <code>nrfutil</code> commands rather than <code>west flash</code>.</p>
+<p><strong>Prerequisites:</strong></p>
+<ul>
+<li><code>nrfutil</code> must be installed</li>
+<li>The <code>nrf5sdk-tools</code> command must be installed within <code>nrfutil</code></li>
+</ul>
+<p><strong>Flashing Steps:</strong></p>
+<ol>
+<li>
+<p><strong>Build the application</strong> (if not already built):</p>
+<pre class="hljs"><code><div>west build -p always -b bl654_usb myprojects/ZAPHOD
+</div></code></pre>
+</li>
+<li>
+<p><strong>Enter bootloader mode:</strong></p>
+<ul>
+<li>Press the RESET button (located in a tiny hole on the logo side of the USB adapter)</li>
+<li>The blue LED will start a fade pattern, indicating the bootloader is active</li>
+</ul>
+</li>
+<li>
+<p><strong>Create a ZIP package for the bootloader:</strong></p>
+<pre class="hljs"><code><div>nrfutil nrf5sdk-tools pkg generate \
+  --hw-version 52 \
+  --sd-req=0x00 \
+  --application build/zephyr/zephyr.hex \
+  --application-version 1 \
+  zaphod.zip
+</div></code></pre>
+</li>
+<li>
+<p><strong>Flash the package via USB serial:</strong></p>
+<pre class="hljs"><code><div>nrfutil nrf5sdk-tools dfu usb-serial -pkg zaphod.zip -p /dev/tty.usbmodemCD1898E5E1A11
+</div></code></pre>
+<p><strong>Note:</strong> Replace <code>/dev/tty.usbmodemCD1898E5E1A11</code> with the actual serial port device for your system:</p>
+<ul>
+<li>Linux: <code>/dev/ttyACM0</code> (or similar)</li>
+<li>Windows: <code>COMx</code> (e.g., <code>COM3</code>)</li>
+<li>macOS: <code>/dev/tty.usbmodem*</code> (check with <code>ls /dev/tty.usbmodem*</code>)</li>
+</ul>
+</li>
+</ol>
+<p>For more detailed information, see the <a href="https://docs.zephyrproject.org/latest/boards/ezurio/bl654_usb/doc/bl654_usb.html">Zephyr BL654 USB board documentation</a>.</p>
+<h2 id="architecture">Architecture</h2>
+<h3 id="interrupt-driven-uartusb-cdc-acm-reception">Interrupt-Driven UART/USB CDC ACM Reception</h3>
+<p>Notes on UART/USB CDC ACM RX design to keep AT parsing responsive under load.</p>
+<ul>
+<li><strong>Hardware UART</strong> (default for most boards): UART interrupts receive incoming bytes</li>
+<li><strong>USB CDC ACM</strong> (alternative interface on certain platforms, e.g., BL654 USB dongle): USB CDC ACM interrupts receive incoming bytes via virtual serial port</li>
+<li>Data is buffered in a ring buffer (512 bytes) for both interfaces</li>
+<li>Work queue is triggered when data arrives</li>
+<li>The interface type (UART vs USB CDC ACM) is automatically detected at compile time based on the board configuration</li>
+</ul>
+<h3 id="work-queue-processing">Work Queue Processing</h3>
+<p>Background work offloaded from ISRs to maintain responsiveness.</p>
+<ul>
+<li>Line processing runs in thread context (not ISR)</li>
+<li>Complete lines are detected (terminated by <code>\r</code>)</li>
+<li>Empty lines are automatically skipped</li>
+<li>Commands are processed asynchronously</li>
+</ul>
+<h3 id="callback-based-api">Callback-Based API</h3>
+<p>Key callbacks and flow used by the application to handle BLE and UART events.</p>
+<ul>
+<li>Commands trigger registered callbacks immediately</li>
+<li>Main loop remains free for other tasks</li>
+<li>Non-blocking operation</li>
+</ul>
+<h2 id="license">License</h2>
+<p>SPDX-License-Identifier: Apache-2.0</p>
+
+</body>
+</html>
