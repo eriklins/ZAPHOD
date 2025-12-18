@@ -123,23 +123,6 @@ static const struct device *at_gpio_controllers[10] = {
 
 static struct at_gpio_cfg_entry at_gpio_cfg[AT_GPIO_MAX_CFG];
 
-static const char *const at_quotes[] = {
-	"ZAPHOD: Making radios do improbable things since 2025.",
-	"If you can read this, your RF path probably works.",
-	"Somewhere, a PHY is negotiating in your favor.",
-	"BLE: Because wires are for test jigs.",
-	"Unexpected OK is the best kind of OK.",
-	"Behind every failed connection is a missing parameter.",
-	"Every dBm counts. So do your coffee shots.",
-	"PHY says yes, security says no.",
-	"Advertise, connect, disconnect, repeat. It's not a bug, it's discovery.",
-	"Duty cycle low, expectations high.",
-	"If it works over the air, you've already done the hard part.",
-	"Latency is just your packets sightseeing."
-};
-
-#define AT_QUOTE_COUNT (sizeof(at_quotes) / sizeof(at_quotes[0]))
-
 /* Case-insensitive string comparison helper */
 static int strncasecmp_local(const char *s1, const char *s2, size_t n)
 {
@@ -345,6 +328,24 @@ static void at_normalize_command(char *cmd, size_t cmd_len)
 
 	cmd[j] = '\0';
 }
+
+static const char *const at_quotes[] = {
+	"ZAPHOD: Making radios do improbable things since 2025.", "If you can read this, your RF path probably works.",
+	"Somewhere, a PHY is negotiating in your favor.", "BLE: Because wires are for test jigs.", "Unexpected OK is the best kind of OK.",
+	"Behind every failed connection is a missing parameter.", "Every dBm counts. So do your coffee shots.", "PHY says yes, security says no.", "Advertise, connect, disconnect, repeat. It's not a bug, it's discovery.",
+	"Duty cycle low, expectations high.", "If it works over the air, you've already done the hard part.", "Latency is just your packets sightseeing."
+};
+#define AT_QUOTE_COUNT (sizeof(at_quotes) / sizeof(at_quotes[0]))
+
+static const char *const at_coffee_mug[] = {
+	"                       .", "                        `:.", "                          `:.", "                  .:'     ,::",
+	"                 .:'      ;:'", "                 ::      ;:'", "                  :    .:'", "                   `.  :.",
+	"          _________________________", "         : _ _ _ _ _ _ _ _ _ _ _ _ :", "     ,---:\".\".\".\".\".\".\".\".\".\".\".\".\":",
+	"    : ,'\"`::.:.:.:.:.:.:.:.:.:.:.::'", "    `.`.  `:-===-===-===-===-===-:'", "      `.`-._:                   :",
+	"        `-.__`.               ,'", "    ,--------`\"`-------------'--------.", "     `\"--.__                   __.--\"'",
+	"            `\"\"-------------\"\"'",
+};
+#define AT_COFFEE_MUG_LINES (sizeof(at_coffee_mug) / sizeof(at_coffee_mug[0]))
 
 static void at_process_command(const char *cmd)
 {
@@ -785,6 +786,16 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+COFFEE (hidden coffee mug easter egg) */
+	if (strcmp(normalized, "AT+COFFEE") == 0) {
+		/* Use blocking version to ensure complete output at any baud rate */
+		/* Coffee mug lines are long (~50-60 bytes each), so use 2000ms timeout per line */
+		for (size_t i = 0; i < AT_COFFEE_MUG_LINES; i++) {
+			at_uart_send_line_blocking(at_coffee_mug[i], 2000);
+		}
+		return;
+	}
+
 	/* Check for ATI command with parameter */
 	if (strncmp(normalized, "ATI", 3) == 0) {
 		const char *param_str = normalized + 3;
@@ -1151,6 +1162,10 @@ static void at_process_command(const char *cmd)
 				/* If gattsrd_event was changed, apply the new setting */
 				if (strcmp(name_buf, "gattsrd_event") == 0) {
 					at_ble_apply_gattsrd_event_setting();
+				}
+				/* If passkey was changed, apply the new setting */
+				if (strcmp(name_buf, "passkey") == 0) {
+					at_ble_apply_passkey_setting();
 				}
 				/* If default_phy was changed, apply the new setting */
 				if (strcmp(name_buf, "default_phy") == 0) {
@@ -3383,6 +3398,8 @@ static void at_process_command(const char *cmd)
 		bool has_len = false;
 		char props_str[32] = {0};
 		bool has_props = false;
+		char perm_str[16] = {0};
+		bool has_perm = false;
 
 		/* Parse key=value pairs */
 		while (*param_str != '\0') {
@@ -3491,6 +3508,25 @@ static void at_process_command(const char *cmd)
 				props_str[value_len] = '\0';
 				has_props = true;
 				param_str = value_end;
+			}
+			/* Parse perm= */
+			else if (strncasecmp_local(param_str, "perm=", 5) == 0) {
+				param_str += 5;
+				const char *value_start = param_str;
+				const char *value_end = param_str;
+				while (*value_end != '\0' && *value_end != ',' &&
+				       !isspace((unsigned char)*value_end)) {
+					value_end++;
+				}
+				size_t value_len = value_end - value_start;
+				if (value_len == 0 || value_len >= sizeof(perm_str)) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				memcpy(perm_str, value_start, value_len);
+				perm_str[value_len] = '\0';
+				has_perm = true;
+				param_str = value_end;
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -3532,7 +3568,16 @@ static void at_process_command(const char *cmd)
 				at_uart_send_line("ERROR");
 				return;
 			}
-			err = at_ble_gatts_add_char(svc_index, uuid_str, properties, len, &out_index);
+			/* Parse permissions (default: none) */
+			uint8_t perm_flags = 0;
+			if (has_perm) {
+				err = at_ble_gatts_parse_permissions(perm_str, &perm_flags);
+				if (err != 0) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+			}
+			err = at_ble_gatts_add_char(svc_index, uuid_str, properties, len, perm_flags, &out_index);
 			if (err != 0) {
 				at_uart_send_line("ERROR");
 				return;
@@ -5870,7 +5915,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line_blocking("  AT+EADVCHANGE idx=<n>,data=<hex|\"ascii\">", 2000);
 		at_uart_send_line_blocking("  AT+EADVSTART type=<ADV_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>[,phy=1mphy|lecoded]", 2000);
 		at_uart_send_line_blocking("  AT+EADVSTOP", 2000);
-		at_uart_send_line_blocking("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]", 2000);
+		at_uart_send_line_blocking("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>][,perm=<none|enc|auth>]", 2000);
 		at_uart_send_line_blocking("  AT+GATTSREG", 2000);
 		at_uart_send_line_blocking("  AT+GATTSUPD svc=<n>,char=<n>,data=<hex|\"ASCII\">", 2000);
 		at_uart_send_line_blocking("  AT+REQMTU id=<n>", 2000);

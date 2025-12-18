@@ -39,6 +39,9 @@
 /* I/O capability default */
 #define AT_SETTINGS_DEFAULT_IOCAP "justworks"
 #define AT_SETTINGS_MAX_IOCAP_LEN 128
+/* Fixed passkey default: "none" means use random passkeys */
+#define AT_SETTINGS_DEFAULT_PASSKEY "none"
+#define AT_SETTINGS_MAX_PASSKEY_LEN 16
 /* VSP UUID defaults (128-bit UUID as 32 hex characters) */
 #define AT_SETTINGS_DEFAULT_VSP_SVC_UUID "569a1101b87f490c92cb11ba5ea5167c"
 #define AT_SETTINGS_DEFAULT_VSP_TX_UUID "569a2000b87f490c92cb11ba5ea5167c"
@@ -270,6 +273,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "uart_flow",
 		.default_value = "n",
 		.max_len = 2, /* "y" or "n" + null terminator */
+	},
+	{
+		.name = "passkey",
+		.default_value = AT_SETTINGS_DEFAULT_PASSKEY,
+		.max_len = AT_SETTINGS_MAX_PASSKEY_LEN,
 	},
 };
 
@@ -813,6 +821,35 @@ static int validate_vsp_tx_props_value(const char *value)
 	return 0;
 }
 
+/* Validate passkey value - must be "none" or a 6-digit number (000000-999999) */
+static int validate_passkey_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled (use random passkeys) */
+	if (strcasecmp(value, "none") == 0) {
+		return 0;
+	}
+
+	/* Must be exactly 6 digits */
+	size_t len = strlen(value);
+	if (len != 6) {
+		return -EINVAL;
+	}
+
+	/* Check all characters are digits */
+	for (size_t i = 0; i < len; i++) {
+		if (value[i] < '0' || value[i] > '9') {
+			return -EINVAL;
+		}
+	}
+
+	/* Valid 6-digit passkey */
+	return 0;
+}
+
 /* Validate iocap value - checks each pipe-separated token */
 static int validate_iocap_value(const char *value)
 {
@@ -971,6 +1008,11 @@ int at_settings_set_string(const char *name, const char *value)
 		}
 	} else if (strcmp(name, "bondable") == 0) {
 		err = validate_bondable_value(value);
+		if (err < 0) {
+			return err;
+		}
+	} else if (strcmp(name, "passkey") == 0) {
+		err = validate_passkey_value(value);
 		if (err < 0) {
 			return err;
 		}

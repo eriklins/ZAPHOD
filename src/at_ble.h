@@ -86,6 +86,8 @@ void at_ble_apply_vsp_periph_setting(void);
 void at_ble_apply_gpio_conn_setting(void);
 /* Apply gpio_ovfl setting from ATS configuration */
 void at_ble_apply_gpio_ovfl_setting(void);
+/* Apply passkey setting from ATS configuration */
+void at_ble_apply_passkey_setting(void);
 /* Trigger GPIO overflow indicator (called from UART overflow detection) */
 void at_ble_trigger_gpio_ovfl(void);
 /* Apply vsp_autoconnect setting from ATS configuration */
@@ -111,10 +113,11 @@ int at_ble_adv_load(bool is_scan_response, bool load_both);
 int at_ble_adv_delete(bool is_scan_response, bool delete_both);
 int at_ble_gatts_add_service(const char *uuid_str, uint16_t *out_svc_index);
 int at_ble_gatts_add_char(uint16_t svc_index, const char *uuid_str, uint8_t properties,
-			  uint16_t value_len, uint16_t *out_char_index);
+			  uint16_t value_len, uint8_t perm_flags, uint16_t *out_char_index);
 int at_ble_gatts_add_desc(uint16_t svc_index, uint16_t char_index, const char *uuid_str,
 			  uint16_t value_len, uint16_t *out_desc_index);
 int at_ble_gatts_parse_properties(const char *props_str, uint8_t *properties);
+int at_ble_gatts_parse_permissions(const char *perm_str, uint8_t *perm_flags);
 int at_ble_gatts_register(void);
 int at_ble_gatts_update_char(uint16_t svc_index, uint16_t char_index, const char *data_str, bool fmt_ascii);
 

@@ -97,6 +97,7 @@ struct gatt_server_char {
 	uint16_t value_len;              /* Value length */
 	uint8_t *value_data;             /* Value storage (dynamically allocated) */
 	struct at_ble_uuid uuid;        /* Characteristic UUID */
+	uint8_t perm_flags;              /* Permission flags (BT_GATT_PERM_*) */
 	struct gatt_server_desc *descriptors; /* Linked list of descriptors */
 	uint16_t desc_count;            /* Number of descriptors */
 };
@@ -634,6 +635,48 @@ static void format_gatt_props(uint8_t props, char *buf, size_t buf_len)
 		pos += snprintf(buf + pos, buf_len - pos, "%sext", first ? "" : "|");
 		first = false;
 	}
+}
+
+void at_ble_apply_passkey_setting(void)
+{
+#if defined(CONFIG_BT_FIXED_PASSKEY)
+	char passkey_str[16]; /* Enough for "none" or 6-digit number */
+	int ret = at_settings_get_string("passkey", passkey_str, sizeof(passkey_str));
+	
+	if (ret >= 0) {
+		/* Check if passkey is "none" (use random passkeys) */
+		if (strcasecmp(passkey_str, "none") == 0) {
+			/* For "none", don't set a fixed passkey - stack will use random passkeys */
+			/* Note: With CONFIG_BT_FIXED_PASSKEY enabled, if bt_passkey_set() is not called,
+			 * the stack behavior depends on the Zephyr version. Some versions may require
+			 * bt_passkey_set() to be called. If random passkeys are needed, consider
+			 * disabling CONFIG_BT_FIXED_PASSKEY at compile time. */
+			return;
+		}
+		
+		/* Parse 6-digit passkey */
+		if (strlen(passkey_str) == 6) {
+			char *endptr;
+			unsigned long passkey_val = strtoul(passkey_str, &endptr, 10);
+			
+			if (endptr == passkey_str + 6 && passkey_val <= 999999) {
+				/* Valid 6-digit passkey - set it */
+				/* Note: bt_passkey_set() is deprecated in some Zephyr versions,
+				 * but it's still the standard way to set a fixed passkey */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+				int err = bt_passkey_set((unsigned int)passkey_val);
+#pragma GCC diagnostic pop
+				if (err != 0) {
+					/* Error setting passkey - silently ignore (user can check via AT I passkey) */
+					(void)err;
+				}
+			}
+		}
+	}
+#else
+	/* CONFIG_BT_FIXED_PASSKEY not enabled - fixed passkey not supported */
+#endif
 }
 
 /* Process scan result in work queue context (more stack available) */
@@ -1699,6 +1742,9 @@ int at_ble_init(void)
 	/* Register auth callbacks based on current iocap setting */
 	register_auth_callbacks();
 	bt_conn_auth_info_cb_register(&auth_info_callbacks);
+	
+	/* Apply fixed passkey setting (if configured) */
+	at_ble_apply_passkey_setting();
 
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
 	/* Set default PHY to "no preference" to prevent automatic PHY updates after connection */
@@ -6905,6 +6951,32 @@ int at_ble_gatts_parse_properties(const char *props_str, uint8_t *properties)
 	return gatt_server_parse_properties_internal(props_str, properties);
 }
 
+/* Parse permissions string (none|enc|auth) */
+int at_ble_gatts_parse_permissions(const char *perm_str, uint8_t *perm_flags)
+{
+	if (perm_str == NULL || perm_flags == NULL) {
+		return -EINVAL;
+	}
+
+	*perm_flags = 0;
+
+	/* Case-insensitive comparison */
+	if (strcasecmp(perm_str, "none") == 0) {
+		*perm_flags = 0;
+		return 0;
+	} else if (strcasecmp(perm_str, "enc") == 0) {
+		/* Encryption: requires encrypted connection */
+		*perm_flags = BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT;
+		return 0;
+	} else if (strcasecmp(perm_str, "auth") == 0) {
+		/* Authentication: requires authenticated pairing + encryption */
+		*perm_flags = BT_GATT_PERM_READ_AUTHEN | BT_GATT_PERM_WRITE_AUTHEN;
+		return 0;
+	}
+
+	return -EINVAL; /* Invalid permission value */
+}
+
 /* Free a descriptor and its data */
 static void gatt_server_free_desc(struct gatt_server_desc *desc)
 {
@@ -7006,7 +7078,7 @@ int at_ble_gatts_add_service(const char *uuid_str, uint16_t *out_svc_index)
 
 /* Public API: Add a characteristic to a service */
 int at_ble_gatts_add_char(uint16_t svc_index, const char *uuid_str, uint8_t properties,
-			  uint16_t value_len, uint16_t *out_char_index)
+			  uint16_t value_len, uint8_t perm_flags, uint16_t *out_char_index)
 {
 	struct gatt_server_service *svc;
 	struct at_ble_uuid uuid;
@@ -7044,6 +7116,7 @@ int at_ble_gatts_add_char(uint16_t svc_index, const char *uuid_str, uint8_t prop
 	ch->properties = properties;
 	ch->value_len = value_len;
 	ch->uuid = uuid;
+	ch->perm_flags = perm_flags;
 	ch->descriptors = NULL;
 	ch->desc_count = 0;
 
@@ -7805,7 +7878,7 @@ static int gatt_server_build_attr_array(struct gatt_server_service *svc, struct 
 			return err;
 		}
 
-		/* Determine permissions based on properties */
+		/* Determine base permissions based on properties */
 		uint8_t perm = 0;
 		if (ch->properties & BT_GATT_CHRC_READ) {
 			perm |= BT_GATT_PERM_READ;
@@ -7815,6 +7888,32 @@ static int gatt_server_build_attr_array(struct gatt_server_service *svc, struct 
 		}
 		if (ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP) {
 			perm |= BT_GATT_PERM_WRITE;
+		}
+		/* Apply security permission flags (encryption/authentication) */
+		/* Note: ch->perm_flags contains READ_ENCRYPT/WRITE_ENCRYPT or READ_AUTHEN/WRITE_AUTHEN */
+		/* These are applied in addition to the base READ/WRITE permissions */
+		/* If perm_flags has encryption/auth, it replaces the base permissions for that operation */
+		if (ch->perm_flags != 0) {
+			/* If security flags are set, use them instead of base permissions */
+			/* But we need to preserve the base permission type (READ vs WRITE) */
+			uint8_t security_perm = 0;
+			if (ch->properties & BT_GATT_CHRC_READ) {
+				/* For read: use READ_ENCRYPT or READ_AUTHEN if perm_flags has them */
+				if (ch->perm_flags & (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_READ_AUTHEN)) {
+					security_perm |= (ch->perm_flags & (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_READ_AUTHEN));
+				} else {
+					security_perm |= BT_GATT_PERM_READ;
+				}
+			}
+			if ((ch->properties & BT_GATT_CHRC_WRITE) || (ch->properties & BT_GATT_CHRC_WRITE_WITHOUT_RESP)) {
+				/* For write: use WRITE_ENCRYPT or WRITE_AUTHEN if perm_flags has them */
+				if (ch->perm_flags & (BT_GATT_PERM_WRITE_ENCRYPT | BT_GATT_PERM_WRITE_AUTHEN)) {
+					security_perm |= (ch->perm_flags & (BT_GATT_PERM_WRITE_ENCRYPT | BT_GATT_PERM_WRITE_AUTHEN));
+				} else {
+					security_perm |= BT_GATT_PERM_WRITE;
+				}
+			}
+			perm = security_perm;
 		}
 
 		/* Characteristic declaration */

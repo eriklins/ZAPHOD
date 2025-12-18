@@ -2,7 +2,8 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.3.2  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.3.3
+  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 ## Table of Contents
 
@@ -148,6 +149,16 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS bondable=?` returns the current bondable setting
      - Example: `ATS bondable=n` disables bonding
      - Example: `ATS bondable=y` enables bonding
+  - `passkey` - Fixed passkey for pairing (string setting, default: `none`, values: `none` or 6-digit number `000000-999999`)
+     - `none` - Use random passkeys for each pairing session (default)
+     - `000000-999999` - Use a fixed 6-digit passkey for all pairing sessions
+     - When a fixed passkey is set, it will be used for all pairing sessions instead of generating random passkeys
+     - The passkey is only used when `iocap` includes `passkey_display` or `passkey_entry`
+     - **Security Note**: Using a fixed passkey reduces security as it can be guessed by unauthorized devices. Use random passkeys (default) for better security.
+     - Example: `ATS passkey=?` returns the current passkey setting
+     - Example: `ATS passkey=none` uses random passkeys (default)
+     - Example: `ATS passkey=123456` sets a fixed passkey of 123456
+     - Example: `ATS passkey=000000` sets a fixed passkey of 000000
 - **BLE Advertising Parameters:**
   - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
      - `n` or `N` - Disable autostart (default)
@@ -567,7 +578,7 @@ Dedicated commands for extended advertising sets (coded/1M) without scan respons
 #### GATT Server Commands
 Compose and register services/characteristics/descriptors hosted by ZAPHOD, and update values/CCCs.
 
-- `AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]` - Add a service, characteristic, or descriptor to the GATT server composition
+- `AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>][,perm=<none|enc|auth>]` - Add a service, characteristic, or descriptor to the GATT server composition
   - **Two-phase approach**: Services are first composed in memory, then registered with `AT+GATTSREG`
   - `type=<svc|char|desc>` - Type of GATT element to add (mandatory)
     - `svc` - Add a primary service
@@ -592,6 +603,13 @@ Compose and register services/characteristics/descriptors hosted by ZAPHOD, and 
     - `ind` - Indications (BT_GATT_CHRC_INDICATE) - automatically adds CCCD descriptor
     - Multiple properties can be combined (e.g., `rd|wrc|not`)
     - At least one property must be specified
+  - `perm=<none|enc|auth>` - Security permissions for characteristic (optional, default: `none`, only applies to `char` type)
+    - `none` - No security requirements (default) - characteristic is accessible without encryption or authentication
+    - `enc` - Encryption required - requires an encrypted connection for read/write operations (BT_GATT_PERM_READ_ENCRYPT / BT_GATT_PERM_WRITE_ENCRYPT)
+    - `auth` - Authentication required - requires authenticated pairing (MITM protection) and encryption for read/write operations (BT_GATT_PERM_READ_AUTHEN / BT_GATT_PERM_WRITE_AUTHEN)
+    - Security permissions apply to both read and write operations based on the characteristic properties
+    - Example: `perm=enc` requires encryption for both reading and writing (if the characteristic supports both)
+    - Example: `perm=auth` requires authentication and encryption for both reading and writing (if the characteristic supports both)
   - **Returns**:
     - For service: `OK,svc=<n>` where `<n>` is the service index (0-based)
     - For characteristic: `OK,svc=<n>,char=<m>` where `<m>` is the characteristic index within the service (0-based)
@@ -1088,7 +1106,7 @@ Supported commands:
   AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c][,fmt=hex|asc],data=<hex>|\"<ascii>\"
   AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]
   AT+GATTSUBX id=<n>,svc=<n>,char=<n>
-  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]
+  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>][,perm=<none|enc|auth>]
   AT+GATTSREG
   AT+HELP
 
