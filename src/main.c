@@ -4251,6 +4251,101 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+PAIRED (query pairing and security level) */
+	if (strncmp(normalized, "AT+PAIRED", 9) == 0) {
+		const char *param_str = original_cmd;
+		bool has_id = false;
+		uint8_t slot_id = 0;
+
+		/* Skip "AT" */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "PAIRED", 6) == 0) {
+				param_str += 6;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse parameters */
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			if (strncasecmp_local(param_str, "id=", 3) == 0) {
+				char *endptr;
+				long value = strtol(param_str + 3, &endptr, 10);
+				if (endptr == param_str + 3 || value < 0 || value > 255) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				slot_id = (uint8_t)value;
+				has_id = true;
+				param_str = endptr;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			/* Skip comma separator */
+			if (*param_str == ',') {
+				param_str++;
+			}
+		}
+
+		if (!has_id) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Query pairing status and security level */
+		bt_security_t level;
+		bool bonded;
+		int ret = at_ble_pairing_query(slot_id, &level, &bonded);
+		if (ret < 0) {
+			if (ret == -ENOTCONN) {
+				at_uart_send_line("ERROR: Not connected");
+			} else {
+				at_uart_send_line("ERROR");
+			}
+			return;
+		}
+
+		/* Format response: OK,level=<n>,bonded=<yes|no> */
+		char resp[64];
+		snprintf(resp, sizeof(resp), "OK,level=%u,bonded=%s", level,
+			 bonded ? "yes" : "no");
+		at_uart_send_line(resp);
+		return;
+	}
+
 	/* Check for AT+PAIR (start pairing) */
 	if (strncmp(normalized, "AT+PAIR", 7) == 0) {
 		const char *param_str = original_cmd;
@@ -5767,6 +5862,11 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+ADVSAVE [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+ADVLOAD [rpt=<adv|scn>]");
 		at_uart_send_line("  AT+ADVDEL [rpt=<adv|scn>]");
+		at_uart_send_line("  AT+EADVCLR");
+		at_uart_send_line("  AT+EADVADD ad=0x<hex>,data=<hex|\"ascii\">");
+		at_uart_send_line("  AT+EADVCHANGE idx=<n>,data=<hex|\"ascii\">");
+		at_uart_send_line("  AT+EADVSTART type=<ADV_IND|ADV_SCAN_IND|ADV_NONCONN_IND>,int=<n>[,phy=1mphy|lecoded]");
+		at_uart_send_line("  AT+EADVSTOP");
 		at_uart_send_line("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>]");
 		at_uart_send_line("  AT+GATTSREG");
 		at_uart_send_line("  AT+GATTSUPD svc=<n>,char=<n>,data=<hex|\"ASCII\">");
@@ -5774,6 +5874,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>");
 		at_uart_send_line("  AT+CONPARM id=<n>,<param>");
 		at_uart_send_line("  AT+PAIR id=<n>[,level=2|3|4]");
+		at_uart_send_line("  AT+PAIRED id=<n>");
 		at_uart_send_line("  AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>");
 		at_uart_send_line("  AT+BONDTEST mac=<addr>");
 		at_uart_send_line("  AT+BONDDEL mac=<addr>|all");
@@ -5783,11 +5884,35 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  AT+GATTWRITE id=<n>,svc=<n>,char=<n>[,desc=<n>][,wr=r|c],data=<hex>|\"<ascii>\"");
 		at_uart_send_line("  AT+GATTSUB id=<n>,svc=<n>,char=<n>[,type=not|ind|both][,fmt=hex|asc]");
 		at_uart_send_line("  AT+GATTSUBX id=<n>,svc=<n>,char=<n>");
+#if defined(CONFIG_ZAPHOD_NFC_T2T)
+		at_uart_send_line("  AT+NFCADD [type=<text|uri>][,lang=\"<cc>\"],<payload>");
+		at_uart_send_line("  AT+NFCCHANGE id=<n>[,type=<text|uri>],<payload>");
+		at_uart_send_line("  AT+NFCCLR");
+		at_uart_send_line("  AT+NFCREG");
+		at_uart_send_line("  AT+NFCSTART");
+		at_uart_send_line("  AT+NFCSTOP");
+#endif
+		at_uart_send_line("  AT+GPIOCFG <ctrl>.<pin>=din|dout|ain|pwm[,pull=up|down|none][,int=hi|lo|both|off][,freq=<hz>]");
+		at_uart_send_line("  AT+GPIOGET <ctrl>.<pin>");
+		at_uart_send_line("  AT+GPIOSET <ctrl>.<pin>=0|1");
 		at_uart_send_line("  AT+HELP");
 		at_uart_send_line("Asynchronous events:");
 		at_uart_send_line("  CONNECTED id=<n>,mac=<addr>");
 		at_uart_send_line("  DISCONNECTED id=<n>,reason=0x<rr>");
 		at_uart_send_line("  MTU_CHANGED id=<n>,mtu=<size>");
+		at_uart_send_line("  PHY_CHANGED id=<n>,tx_phy=<phy>,rx_phy=<phy>");
+		at_uart_send_line("  Could not initiate connection to <addr> (id=<slot> err=<code>)");
+		at_uart_send_line("  Could not connect to <addr> (id=<slot> err=<code>)");
+		at_uart_send_line("  GATT id=<n>,status=OK/ERROR,...");
+		at_uart_send_line("  ENDGATT");
+		at_uart_send_line("  GATTRD id=<n>,status=OK/ERROR,data=<hex>|\"<ascii>\"");
+		at_uart_send_line("  GATTWR id=<n>,status=OK/ERROR");
+		at_uart_send_line("  GATTSUB id=<n>,svc=<n>,char=<n>,status=SUB/ERROR,type=<mode>");
+		at_uart_send_line("  GATTN id=<n>,svc=<n>,char=<n>,type=<mode>,data=<hex|\"ascii\">");
+		at_uart_send_line("  GATTN id=<n>,svc=<n>,char=<n>,status=UNSUB");
+		at_uart_send_line("  GATTSWR id=<n>,svc=<n>,char=<n>[,desc=<n>],wr=<wrc|wrr>,data=<hex>");
+		at_uart_send_line("  GATTSRD id=<n>,svc=<n>,char=<n>[,desc=<n>],data=<hex>");
+		at_uart_send_line("  GATTSN id=<n>,svc=<n>,char=<n>,action=<sub|unsub>,type=<none|not|ind>");
 		at_uart_send_line("  PAIRING_SECURITY_CHANGED id=<n>,mac=<addr>,level=<n>[,err=<n>]");
 		at_uart_send_line("  PAIRING_COMPLETE id=<n>,mac=<addr>,bonded=<yes|no>");
 		at_uart_send_line("  PAIRING_FAILED id=<n>,mac=<addr>,reason=<n>");
@@ -5797,11 +5922,25 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line("  PAIRING_PASSKEY_ENTRY id=<n>,mac=<addr>");
 		at_uart_send_line("  PAIRING_PASSKEY_CONFIRM id=<n>,mac=<addr>,passkey=<n>");
 		at_uart_send_line("  PAIRING_OOB_REQUEST id=<n>,mac=<addr>[,oob_type=local|remote|both]");
-		at_uart_send_line("  GATT id=<n>,status=OK/ERROR,...");
-		at_uart_send_line("  GATTRD id=<n>,status=OK/ERROR,data=<hex>|\"<ascii>\"");
-		at_uart_send_line("  GATTWR id=<n>,status=OK/ERROR");
-		at_uart_send_line("  GATTN id=<n>,svc=<n>,char=<n>,type=<mode>,data=<hex>");
-		at_uart_send_line("  Could not initiate connection to <addr> (id=<slot> err=<code>)");
+		at_uart_send_line("  BONDLIST count=<n>");
+		at_uart_send_line("  BOND mac=<addr>,type=<n>");
+		at_uart_send_line("  BOND_EXISTS");
+		at_uart_send_line("  BOND_NOT_FOUND");
+		at_uart_send_line("  VSP_MODE_ACTIVE id=<n>");
+		at_uart_send_line("  VSP_MODE_INACTIVE id=<n>,reason=<reason>");
+		at_uart_send_line("  VSP_SVC_NOT_FOUND id=<n>,expected_uuid=<uuid>");
+		at_uart_send_line("  VSP_TX_NOT_FOUND id=<n>,expected_uuid=<uuid>");
+		at_uart_send_line("  VSP_RX_NOT_FOUND id=<n>,expected_uuid=<uuid>");
+		at_uart_send_line("  VSP_MODE_ERROR id=<n>,err=<error>");
+		at_uart_send_line("  VSP_AUTOCONNECT_FOUND");
+		at_uart_send_line("  VSP_AUTOCONNECT_TIMEOUT");
+		at_uart_send_line("  GPIOINT <ctrl>.<pin>=hi|lo");
+#if defined(CONFIG_ZAPHOD_NFC_T2T)
+		at_uart_send_line("  NFC FIELD_ON");
+		at_uart_send_line("  NFC DATA_READ");
+		at_uart_send_line("  NFC FIELD_OFF");
+		at_uart_send_line("  NFC STOPPED");
+#endif
 		return;
 	}
 

@@ -300,76 +300,6 @@ Establish and tear down connections to discovered peripherals.
   - Returns `OK` if a disconnect was initiated, `ERROR` if the requested connection does not exist
   - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
 
-#### Connection Parameter Commands
-Request updates to connection MTU/PHY and inspect current link parameters.
-
-- `AT+REQMTU id=<slot>` - Request MTU exchange for an active BLE connection
-  - `id=<slot>` - Connection slot index (mandatory)
-  - Requests MTU exchange using the stack's configured maximum MTU (see `AT I max_mtu` to query the configured value)
-  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection does not exist
-  - MTU exchange is asynchronous; the actual negotiated MTU is the **minimum** of what both devices support
-  - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
-  - Example: `AT+REQMTU id=0` requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes
-- `AT+REQPHY id=<slot>,phy=<1mphy|2mphy|lecoded>` - Request PHY update for an active BLE connection
-
-#### Pairing Commands
-Initiate or respond to security pairing procedures.
-
-- `AT+PAIR id=<slot>[,level=2|3|4]` - Initiate BLE pairing
-  - `id=<slot>` - Connection slot index (mandatory)
-  - `level=2|3|4` - Optional security level (default: `2` if not specified)
-    - `2` - Encryption only (`BT_SECURITY_L2`), requires `justworks` in `iocap` setting
-    - `3` - Encryption with authentication/MITM (`BT_SECURITY_L3`), requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band` in `iocap` setting
-    - `4` - Secure Connections with 128-bit key (`BT_SECURITY_L4`), requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band` in `iocap` setting
-    - The requested security level must be compatible with the current `iocap` setting; otherwise returns `ERROR: Security level not compatible with iocap setting`
-  - Returns `OK` immediately if pairing is initiated
-  - Pairing events are sent asynchronously (see Asynchronous Events section below)
-  - Example: `AT+PAIR id=0` - Start pairing with default security level (L2)
-  - Example: `AT+PAIR id=0,level=3` - Start pairing with authentication (L3)
-- `AT+PAIRRESP id=<slot>,<response>` - Respond to a pairing request
-  - `id=<slot>` - Connection slot index (mandatory)
-  - `<response>` - One of the following response types:
-    - `passkey=<n>` - Provide a passkey for passkey entry pairing (6-digit number, 0-999999)
-    - `y` or `Y` - Accept/confirm pairing (works for Just Works, passkey display, and passkey confirm)
-    - `n` or `N` - Reject pairing
-    - `<32hex>` - 32-digit hex string (16 bytes) for out-of-band pairing data (used for both local and remote OOB)
-  - Returns `OK` immediately if response is sent
-  - Example: `AT+PAIRRESP id=0,y` - Accept a Just Works pairing confirmation
-  - Example: `AT+PAIRRESP id=0,passkey=123456` - Provide passkey for passkey entry pairing
-  - Example: `AT+PAIRRESP id=0,n` - Reject a pairing request
-  - Example: `AT+PAIRRESP id=0,00112233445566778899AABBCCDDEEFF` - Provide OOB data for out-of-band pairing
-
-#### Bonding Commands
-Manage bonded devices (list, check, and remove bonds).
-
-- `AT+BONDTEST mac=<addr>` - Test if bonding information exists for a given MAC address
-  - `mac=<addr>` - MAC address to test (12-digit hex, e.g., `00112233445566`, mandatory)
-  - Returns `BOND_EXISTS` if a bond exists for the given address (checks both public and random address types), `BOND_NOT_FOUND` if no bond exists, or `ERROR` on invalid parameters
-  - Example: `AT+BONDTEST mac=00112233445566` - Test if bond exists for device
-- `AT+BONDLIST` - List all bonded devices
-  - Returns `OK` immediately
-  - Sends `BOND mac=<addr>,type=<n>` for each bonded device (asynchronously)
-  - Sends `BONDLIST count=<n>` as the final line with the total number of bonds
-  - Example output:
-    ```
-    OK
-    BONDLIST count=2
-    BOND mac=00112233445566,type=1
-    BOND mac=AABBCCDDEEFF,type=0
-    ```
-  - If no bonds exist, only `BONDLIST count=0` is sent
-- `AT+BONDDEL mac=<addr>` or `AT+BONDDEL all` - Delete a bonded device from the bond database
-  - `mac=<addr>` - MAC address of the bonded device to delete (12-digit hex, e.g., `00112233445566`)
-  - `all` - Delete all bonded devices from the bond database
-  - Either `mac=<addr>` or `all` must be specified (but not both)
-  - Returns `OK` on success, `ERROR` if the bond was not found (for `mac=<addr>`) or on error (for `all`)
-  - Example: `AT+BONDDEL mac=00112233445566` - Delete bond for specific device
-  - Example: `AT+BONDDEL all` - Delete all bonds from the database
-
-**Note:** Bonding happens automatically during pairing when both devices support it. The `PAIRING_COMPLETE` event indicates whether bonding occurred (`bonded=yes` or `bonded=no`). Bonded devices store the Long Term Key (LTK), Identity Resolving Key (IRK) if privacy is used, and the device address, allowing secure reconnection without re-pairing (though re-authentication may still be required for MITM-protected connections).
-
-**Bond Database Management:** When the bond database reaches its maximum capacity (`CONFIG_BT_MAX_PAIRED`), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use `AT+BONDDEL` to remove unwanted bonds before the database fills up, or increase `CONFIG_BT_MAX_PAIRED` if more capacity is needed.
-
 #### GATT Client Commands
 Discover services/characteristics on peers and perform read/write/subscribe operations.
 
@@ -626,24 +556,6 @@ Dedicated commands for extended advertising sets (coded/1M) without scan respons
   - When the update completes, a `PHY_CHANGED id=<slot>,tx_phy=<phy>,rx_phy=<phy>` event is sent with the negotiated PHY values (`1mphy`, `2mphy`, or `lecoded`)
   - The actual PHY can also be queried using `AT+CONPARM id=<slot>,phy_tx` and `AT+CONPARM id=<slot>,phy_rx` after the update completes
   - Example: `AT+REQPHY id=0,phy=2mphy` requests 2M PHY update; if the peer supports 2M, you'll receive `PHY_CHANGED id=0,tx_phy=2,rx_phy=2`
-- `AT+CONPARM id=<slot>,<param>` - Get actual connection parameter value for an active BLE connection
-  - `id=<slot>` - Connection slot index (mandatory)
-  - `<param>` - Parameter name (mandatory, case-insensitive)
-  - Returns the actual negotiated/current value of the specified parameter (not the configured value)
-  - Available parameters (names aligned with ATS settings):
-    - `mtu_size` - Current MTU size (in bytes, default: 23 if not exchanged)
-    - `conn_int` - Connection interval (in units of 1.25ms)
-    - `slave_latency` - Slave latency (number of connection events that can be skipped)
-    - `sup_timeout` - Supervision timeout (in units of 10ms)
-    - `phy_tx` - TX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
-    - `phy_rx` - RX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
-    - `data_len_tx` - TX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
-    - `data_len_rx` - RX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
-  - Returns the parameter value as a string, or `ERROR` if the connection doesn't exist or the parameter is invalid/not available
-  - Example: `AT+CONPARM id=0,mtu_size` returns the current MTU (e.g., `65` or `517`)
-  - Example: `AT+CONPARM id=0,conn_int` returns the connection interval (e.g., `24` = 30ms)
-  - Example: `AT+CONPARM id=0,slave_latency` returns the slave latency (e.g., `0`)
-  - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
 
 #### GATT Server Commands
 Compose and register services/characteristics/descriptors hosted by ZAPHOD, and update values/CCCs.
@@ -709,6 +621,107 @@ Compose and register services/characteristics/descriptors hosted by ZAPHOD, and 
   - Returns `OK` on success, `ERROR` if the service/characteristic is not found, not registered, or if data parsing fails
   - Example: `AT+GATTSUPD svc=0,char=0,data=010203` - Update characteristic 0 in service 0 with hex data
   - Example: `AT+GATTSUPD svc=0,char=0,fmt=asc,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
+
+### BLE Central or Peripheral Role Commands
+Role-agnostic BLE commands which can be used in both central and peripheral role.
+
+#### Connection Parameter Commands
+Request updates to connection MTU/PHY and inspect current link parameters.
+
+- `AT+REQMTU id=<slot>` - Request MTU exchange for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - Requests MTU exchange using the stack's configured maximum MTU (see `AT I max_mtu` to query the configured value)
+  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection does not exist
+  - MTU exchange is asynchronous; the actual negotiated MTU is the **minimum** of what both devices support
+  - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
+  - Example: `AT+REQMTU id=0` requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes
+- `AT+REQPHY id=<slot>,phy=<1mphy|2mphy|lecoded>` - Request PHY update for an active BLE connection
+- `AT+CONPARM id=<slot>,<param>` - Get actual connection parameter value for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `<param>` - Parameter name (mandatory, case-insensitive)
+  - Returns the actual negotiated/current value of the specified parameter (not the configured value)
+  - Available parameters (names aligned with ATS settings):
+    - `mtu_size` - Current MTU size (in bytes, default: 23 if not exchanged)
+    - `conn_int` - Connection interval (in units of 1.25ms)
+    - `slave_latency` - Slave latency (number of connection events that can be skipped)
+    - `sup_timeout` - Supervision timeout (in units of 10ms)
+    - `phy_tx` - TX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
+    - `phy_rx` - RX PHY (`1mphy`, `2mphy`, or `lecoded`) - only available if `CONFIG_BT_USER_PHY_UPDATE` is enabled
+    - `data_len_tx` - TX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
+    - `data_len_rx` - RX data length (in bytes) - only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled
+  - Returns the parameter value as a string, or `ERROR` if the connection doesn't exist or the parameter is invalid/not available
+  - Example: `AT+CONPARM id=0,mtu_size` returns the current MTU (e.g., `65` or `517`)
+  - Example: `AT+CONPARM id=0,conn_int` returns the connection interval (e.g., `24` = 30ms)
+  - Example: `AT+CONPARM id=0,slave_latency` returns the slave latency (e.g., `0`)
+  - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
+
+#### Pairing Commands
+Initiate or respond to security pairing procedures.
+
+- `AT+PAIR id=<slot>[,level=2|3|4]` - Initiate BLE pairing
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `level=2|3|4` - Optional security level (default: `2` if not specified)
+    - `2` - Encryption only (`BT_SECURITY_L2`), requires `justworks` in `iocap` setting
+    - `3` - Encryption with authentication/MITM (`BT_SECURITY_L3`), requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band` in `iocap` setting
+    - `4` - Secure Connections with 128-bit key (`BT_SECURITY_L4`), requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band` in `iocap` setting
+    - The requested security level must be compatible with the current `iocap` setting; otherwise returns `ERROR: Security level not compatible with iocap setting`
+  - Returns `OK` immediately if pairing is initiated
+  - Pairing events are sent asynchronously (see Asynchronous Events section below)
+  - Example: `AT+PAIR id=0` - Start pairing with default security level (L2)
+  - Example: `AT+PAIR id=0,level=3` - Start pairing with authentication (L3)
+- `AT+PAIRRESP id=<slot>,<response>` - Respond to a pairing request
+  - `id=<slot>` - Connection slot index (mandatory)
+  - `<response>` - One of the following response types:
+    - `passkey=<n>` - Provide a passkey for passkey entry pairing (6-digit number, 0-999999)
+    - `y` or `Y` - Accept/confirm pairing (works for Just Works, passkey display, and passkey confirm)
+    - `n` or `N` - Reject pairing
+    - `<32hex>` - 32-digit hex string (16 bytes) for out-of-band pairing data (used for both local and remote OOB)
+  - Returns `OK` immediately if response is sent
+  - Example: `AT+PAIRRESP id=0,y` - Accept a Just Works pairing confirmation
+  - Example: `AT+PAIRRESP id=0,passkey=123456` - Provide passkey for passkey entry pairing
+  - Example: `AT+PAIRRESP id=0,n` - Reject a pairing request
+  - Example: `AT+PAIRRESP id=0,00112233445566778899AABBCCDDEEFF` - Provide OOB data for out-of-band pairing
+- `AT+PAIRED id=<slot>` - Query pairing status and security level of an active connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - Returns `OK,level=<n>,bonded=<yes|no>` where:
+    - `level=<n>` - Current security level (0-4, where 0=L0, 1=L1, 2=L2, 3=L3, 4=L4)
+    - `bonded=<yes|no>` - Whether the connection is bonded (`yes` if bonded, `no` if not bonded)
+  - Returns `ERROR: Not connected` if the slot ID is invalid or the connection is not active
+  - This command works for both central and peripheral roles
+  - Example: `AT+PAIRED id=0` - Query pairing status for connection slot 0
+    - Response: `OK,level=2,bonded=yes` (connection is at security level 2 and is bonded)
+    - Response: `OK,level=0,bonded=no` (connection is unencrypted and not bonded)
+
+#### Bonding Commands
+Manage bonded devices (list, check, and remove bonds).
+
+- `AT+BONDTEST mac=<addr>` - Test if bonding information exists for a given MAC address
+  - `mac=<addr>` - MAC address to test (12-digit hex, e.g., `00112233445566`, mandatory)
+  - Returns `BOND_EXISTS` if a bond exists for the given address (checks both public and random address types), `BOND_NOT_FOUND` if no bond exists, or `ERROR` on invalid parameters
+  - Example: `AT+BONDTEST mac=00112233445566` - Test if bond exists for device
+- `AT+BONDLIST` - List all bonded devices
+  - Returns `OK` immediately
+  - Sends `BOND mac=<addr>,type=<n>` for each bonded device (asynchronously)
+  - Sends `BONDLIST count=<n>` as the final line with the total number of bonds
+  - Example output:
+    ```
+    OK
+    BONDLIST count=2
+    BOND mac=00112233445566,type=1
+    BOND mac=AABBCCDDEEFF,type=0
+    ```
+  - If no bonds exist, only `BONDLIST count=0` is sent
+- `AT+BONDDEL mac=<addr>` or `AT+BONDDEL all` - Delete a bonded device from the bond database
+  - `mac=<addr>` - MAC address of the bonded device to delete (12-digit hex, e.g., `00112233445566`)
+  - `all` - Delete all bonded devices from the bond database
+  - Either `mac=<addr>` or `all` must be specified (but not both)
+  - Returns `OK` on success, `ERROR` if the bond was not found (for `mac=<addr>`) or on error (for `all`)
+  - Example: `AT+BONDDEL mac=00112233445566` - Delete bond for specific device
+  - Example: `AT+BONDDEL all` - Delete all bonds from the database
+
+**Note:** Bonding happens automatically during pairing when both devices support it. The `PAIRING_COMPLETE` event indicates whether bonding occurred (`bonded=yes` or `bonded=no`). Bonded devices store the Long Term Key (LTK), Identity Resolving Key (IRK) if privacy is used, and the device address, allowing secure reconnection without re-pairing (though re-authentication may still be required for MITM-protected connections).
+
+**Bond Database Management:** When the bond database reaches its maximum capacity (`CONFIG_BT_MAX_PAIRED`), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use `AT+BONDDEL` to remove unwanted bonds before the database fills up, or increase `CONFIG_BT_MAX_PAIRED` if more capacity is needed.
 
 ### NFC Tag Emulation Commands
 Configure and control a simple NFC Type 2 Tag that exposes a single NDEF Text record.
@@ -1059,6 +1072,7 @@ Supported commands:
   AT+CONNECTX [id=<n>]
   AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]
   AT+PAIR id=<n>[,level=2|3|4]
+  AT+PAIRED id=<n>
   AT+PAIRRESP id=<n>,passkey=<n>|y|Y|n|N|<32hex>
   AT+BONDDEL mac=<addr>[,type=0|1]
   AT+BONDLIST

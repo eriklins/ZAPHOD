@@ -71,6 +71,7 @@ void at_ble_vsp_trigger_uart_forward(void);
 int at_ble_pairing_start(uint8_t slot_id, bt_security_t level);
 int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int passkey,
 			   const uint8_t *oob_local, const uint8_t *oob_remote);
+int at_ble_pairing_query(uint8_t slot_id, bt_security_t *out_level, bool *out_bonded);
 /* Apply default PHY preference (ATS default_phy) */
 void at_ble_apply_default_phy_setting(void);
 /* Re-register auth callbacks based on current iocap setting */

@@ -4394,7 +4394,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	if (err) {
 		char error_msg[96];
 		snprintf(error_msg, sizeof(error_msg),
-			 "Could not connect to %s (id=%u err=%d)", mac_str, slot->id, err);
+			 "Could not connect to %s (id=%u,err=%d)", mac_str, slot->id, err);
 		at_uart_send_line(error_msg);
 		conn_slot_reset(slot);
 		return;
@@ -4916,6 +4916,55 @@ int at_ble_pairing_respond(uint8_t slot_id, const char *action, unsigned int pas
 	slot->pending_pairing_passkey = 0;
 	slot->pending_pairing_oob_local_set = false;
 	slot->pending_pairing_oob_remote_set = false;
+
+	return 0;
+}
+
+/* Data structure for pairing query bond check */
+struct pairing_query_bond_data {
+	const bt_addr_le_t *target_addr;
+	bool found;
+};
+
+/* Callback for bt_foreach_bond to check if a bond exists for pairing query */
+static void pairing_query_bond_callback(const struct bt_bond_info *info, void *user_data)
+{
+	struct pairing_query_bond_data *data = (struct pairing_query_bond_data *)user_data;
+	if (bt_addr_le_cmp(&info->addr, data->target_addr) == 0) {
+		data->found = true;
+	}
+}
+
+int at_ble_pairing_query(uint8_t slot_id, bt_security_t *out_level, bool *out_bonded)
+{
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL || slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+	/* Get current security level */
+	bt_security_t level = bt_conn_get_security(slot->conn);
+	if (out_level != NULL) {
+		*out_level = level;
+	}
+
+	/* Check if connection is bonded by querying the bond database */
+	bool bonded = false;
+#if defined(CONFIG_BT_BONDABLE)
+	const bt_addr_le_t *addr = bt_conn_get_dst(slot->conn);
+	if (addr != NULL) {
+		struct pairing_query_bond_data query_data = {
+			.target_addr = addr,
+			.found = false,
+		};
+		bt_foreach_bond(BT_ID_DEFAULT, pairing_query_bond_callback, &query_data);
+		bonded = query_data.found;
+	}
+#endif
+	if (out_bonded != NULL) {
+		*out_bonded = bonded;
+	}
 
 	return 0;
 }
