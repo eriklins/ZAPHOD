@@ -16,6 +16,7 @@ typedef void (*at_uart_line_callback_t)(const char *line, size_t len);
 int at_uart_init(void);
 int at_uart_register_callback(at_uart_line_callback_t callback);
 int at_uart_send_line(const char *line);
+int at_uart_send_line_blocking(const char *line, uint32_t timeout_ms);
 int at_uart_send_bytes(const uint8_t *data, size_t len);
 int at_uart_set_baudrate(uint32_t baudrate);
 int at_uart_wait_tx_idle(void);

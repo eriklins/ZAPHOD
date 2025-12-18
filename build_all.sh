@@ -16,8 +16,8 @@ if [ ! -f "$VERSION_FILE" ]; then
     exit 1
 fi
 
-# Extract version string from version.h
-VERSION=$(grep -E '^#define ZAPHOD_VERSION' "$VERSION_FILE" | sed -E 's/^#define ZAPHOD_VERSION "([^"]+)"/\1/')
+# Extract version string from version.h (strip carriage returns for Windows line endings)
+VERSION=$(grep -E '^#define ZAPHOD_VERSION' "$VERSION_FILE" | sed -E 's/^#define ZAPHOD_VERSION "([^"]+)"/\1/' | tr -d '\r')
 
 if [ -z "$VERSION" ]; then
     echo "Error: Could not extract version from $VERSION_FILE"

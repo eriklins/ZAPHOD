@@ -561,14 +561,88 @@ int at_uart_send_line(const char *line)
 	size_t len = strlen(line);
 	uint32_t written = ring_buf_put(&at_uart_tx_ring, (const uint8_t *)line, len);
 	if (written < len) {
-		/* Buffer full - could return error, but for compatibility, continue */
+		/* Buffer full - TX overflow detected */
+		LOG_WRN("UART TX buffer overflow, %u bytes lost", len - written);
+#if !AT_UART_IS_USB_CDC_ACM
+		/* Trigger GPIO overflow indicator if configured */
+		extern void at_ble_trigger_gpio_ovfl(void);
+		at_ble_trigger_gpio_ovfl();
+#endif
 	}
 
 	/* Queue carriage return */
 	uint8_t cr = '\r';
 	written = ring_buf_put(&at_uart_tx_ring, &cr, 1);
 	if (written < 1) {
-		/* Buffer full */
+		/* Buffer full - TX overflow detected */
+		LOG_WRN("UART TX buffer overflow, CR byte lost");
+#if !AT_UART_IS_USB_CDC_ACM
+		/* Trigger GPIO overflow indicator if configured */
+		extern void at_ble_trigger_gpio_ovfl(void);
+		at_ble_trigger_gpio_ovfl();
+#endif
+	}
+
+	/* Enable TX interrupt to start transmission */
+	uart_irq_tx_enable(at_uart_dev);
+
+	return 0;
+}
+
+int at_uart_send_line_blocking(const char *line, uint32_t timeout_ms)
+{
+	if ((line == NULL) || !device_is_ready(at_uart_dev)) {
+		return -EINVAL;
+	}
+
+	/* Calculate required space: line length + 1 byte for CR */
+	size_t required = strlen(line) + 1;
+	
+	/* Get buffer capacity (use constant) and current size */
+	uint32_t capacity = AT_UART_TX_RING_SIZE;
+	uint32_t used = ring_buf_size_get(&at_uart_tx_ring);
+	uint32_t available = capacity - used;
+
+	/* Wait for sufficient space with timeout */
+	uint32_t wait_count = 0;
+	while (available < required && wait_count < timeout_ms) {
+		k_msleep(1);
+		wait_count++;
+		used = ring_buf_size_get(&at_uart_tx_ring);
+		available = capacity - used;
+	}
+
+	if (available < required) {
+		/* Timeout - buffer still doesn't have enough space */
+		return -ETIMEDOUT;
+	}
+
+	/* Queue the line data to TX ring buffer */
+	size_t len = strlen(line);
+	uint32_t written = ring_buf_put(&at_uart_tx_ring, (const uint8_t *)line, len);
+	if (written < len) {
+		/* This shouldn't happen after waiting, but handle it */
+		LOG_WRN("UART TX buffer overflow after wait, %u bytes lost", len - written);
+#if !AT_UART_IS_USB_CDC_ACM
+		/* Trigger GPIO overflow indicator if configured */
+		extern void at_ble_trigger_gpio_ovfl(void);
+		at_ble_trigger_gpio_ovfl();
+#endif
+		return -ENOSPC;
+	}
+
+	/* Queue carriage return */
+	uint8_t cr = '\r';
+	written = ring_buf_put(&at_uart_tx_ring, &cr, 1);
+	if (written < 1) {
+		/* This shouldn't happen after waiting, but handle it */
+		LOG_WRN("UART TX buffer overflow after wait, CR byte lost");
+#if !AT_UART_IS_USB_CDC_ACM
+		/* Trigger GPIO overflow indicator if configured */
+		extern void at_ble_trigger_gpio_ovfl(void);
+		at_ble_trigger_gpio_ovfl();
+#endif
+		return -ENOSPC;
 	}
 
 	/* Enable TX interrupt to start transmission */
@@ -589,6 +663,16 @@ int at_uart_send_bytes(const uint8_t *data, size_t len)
 
 	/* Queue data to TX ring buffer (non-blocking) */
 	uint32_t written = ring_buf_put(&at_uart_tx_ring, data, len);
+	
+	if (written < len) {
+		/* Buffer full - TX overflow detected */
+		LOG_WRN("UART TX buffer overflow, %u bytes lost", len - written);
+#if !AT_UART_IS_USB_CDC_ACM
+		/* Trigger GPIO overflow indicator if configured */
+		extern void at_ble_trigger_gpio_ovfl(void);
+		at_ble_trigger_gpio_ovfl();
+#endif
+	}
 	
 	/* Enable TX interrupt to start transmission */
 	uart_irq_tx_enable(at_uart_dev);

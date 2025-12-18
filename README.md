@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.3.1  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.3.2  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 ## Table of Contents
 
@@ -12,17 +12,18 @@ Version: 0.3.1  <!-- Auto-updated by build_all.sh from src/version.h -->
   - [BLE Central Role Commands](#ble-central-role-commands)
      - [Scan Commands](#scan-commands)
      - [Connect Commands](#connect-commands)
-     - [Connection Parameter Commands](#connection-parameter-commands)
-     - [Pairing Commands](#pairing-commands)
-     - [Bonding Commands](#bonding-commands)
      - [GATT Client Commands](#gatt-client-commands)
      - [Virtual Serial Port (VSP) Commands](#virtual-serial-port-vsp-commands)
   - [BLE Peripheral Role Commands](#ble-peripheral-role-commands)
      - [Advertising Commands](#advertising-commands)
      - [Extended Advertising Commands](#extended-advertising-commands)
      - [GATT Server Commands](#gatt-server-commands)
+  - [BLE Central or Peripheral Role Commands](#ble-central-or-peripheral-role-commands)
+     - [Connection Parameter Commands](#connection-parameter-commands)
+     - [Pairing Commands](#pairing-commands)
+     - [Bonding Commands](#bonding-commands)
   - [NFC Tag Emulation Commands](#nfc-tag-emulation-commands)
-  - [GPIO Runtime Commands](#gpio-runtime-commands-non-persistent)
+  - [GPIO Runtime Commands (non-persistent)](#gpio-runtime-commands-non-persistent)
   - [Asynchronous Events](#asynchronous-events)
 - [Command Format](#command-format)
 - [Usage Example](#usage-example)
@@ -31,7 +32,13 @@ Version: 0.3.1  <!-- Auto-updated by build_all.sh from src/version.h -->
 - [Project Structure](#project-structure)
 - [Configuration](#configuration)
 - [Building and Flashing](#building-and-flashing)
+  - [Prerequisites](#prerequisites)
+  - [Build](#build)
+  - [Flash](#flash)
 - [Architecture](#architecture)
+  - [Interrupt-Driven UART/USB CDC ACM Reception](#interrupt-driven-uartusb-cdc-acm-reception)
+  - [Work Queue Processing](#work-queue-processing)
+  - [Callback-Based API](#callback-based-api)
 - [License](#license)
 
 ## Overview
@@ -52,7 +59,7 @@ This project implements a Zephyr-based BLE firmware with two primary operating m
 - VSP autoconnect: automatically scan and connect to a configured VSP server on boot, with automatic reconnection after disconnects.
 - Asynchronous events: connection/disconnection, subscriptions, reads/writes, PHY changes, VSP mode activity, etc.
 - UART: interrupt-driven RX/TX with break detection to exit VSP and drop the link.
-- GPIO: persistent `ATS gpio_conn` for connection-driven output, `ATS gpio_ovfl` for UART buffer overflow indication, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
+- GPIO: persistent `ATS gpio_conn` for connection-driven output, `ATS gpio_ovfl` for UART RX/TX buffer overflow indication, plus runtime `AT+GPIOCFG/GET/SET` for configuring digital inputs/outputs (with optional pull-up/down/none) on available controllers. PWM/ADC are placeholders and return `ERROR` on this platform.
 - NFC Type 2 Tag emulation on supported Nordic targets (e.g., BL54L15 DVK, BL653 DVK, BL654 DVK): configurable NDEF payload via AT commands (multiple TEXT/URI records with optional per-record language code) and optional NFC FIELD/DATA events on the AT UART.
 
 Modes at a glance
@@ -232,7 +239,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_conn=1.14|hi` drives GPIO controller 1, pin 14 high when any BLE connection exists, low otherwise
      - Example: `ATS gpio_conn=9.0|lo` drives GPIO controller 9, pin 0 low when any BLE connection exists, high otherwise
      - Example: `ATS gpio_conn=none` disables the GPIO connection indicator
-  - `gpio_ovfl` - Drive a GPIO when UART RX buffer overflow is detected (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
+  - `gpio_ovfl` - Drive a GPIO when UART RX or TX buffer overflow is detected (string setting, default: `none`, values: `none|<controller>.<pin>|hi|lo`)
      - `none` - Disabled (no GPIO driven, default)
      - `<controller>.<pin>|hi` - Configure GPIO `<controller>.<pin>` as output, drive high when UART RX buffer overflow is detected
      - `<controller>.<pin>|lo` - Configure GPIO `<controller>.<pin>` as output, drive low when UART RX buffer overflow is detected
@@ -242,8 +249,8 @@ Set or query persistent configuration values (ATS).
      - Useful for monitoring data loss in VSP mode or high-speed UART transfers
      - The GPIO controller number corresponds to the devicetree node label (e.g., `gpio0`, `gpio1`, `gpio9`)
      - Example: `ATS gpio_ovfl=?` returns the current setting
-     - Example: `ATS gpio_ovfl=1.15|hi` drives GPIO controller 1, pin 15 high when overflow is detected, returns to low after 1 second of no overflows
-     - Example: `ATS gpio_ovfl=9.1|lo` drives GPIO controller 9, pin 1 low when overflow is detected, returns to high after 1 second of no overflows
+     - Example: `ATS gpio_ovfl=1.15|hi` drives GPIO controller 1, pin 15 high when RX or TX overflow is detected, returns to low after 1 second of no overflows
+     - Example: `ATS gpio_ovfl=9.1|lo` drives GPIO controller 9, pin 1 low when RX or TX overflow is detected, returns to high after 1 second of no overflows
      - Example: `ATS gpio_ovfl=none` disables the GPIO overflow indicator
 - **UART Parameters:**
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
