@@ -56,6 +56,9 @@
 /* Advertisement autostart default */
 #define AT_SETTINGS_DEFAULT_ADV_AUTOSTART "n"
 #define AT_SETTINGS_MAX_ADV_AUTOSTART_LEN 32  /* e.g., "ADV_NONCONN_IND|10240" */
+/* VSP disconnect GPIO default */
+#define AT_SETTINGS_DEFAULT_VSP_DISCON "none"
+#define AT_SETTINGS_MAX_VSP_DISCON_LEN 32  /* e.g., "1.13|hi,pull=up" or "9.0|lo,pull=down" */
 
 /* Valid I/O capability values */
 static const char *const iocap_valid_values[] = {
@@ -263,6 +266,11 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 		.name = "gpio_ovfl",
 		.default_value = "none",
 		.max_len = 16, /* e.g., "9.0|hi" or "1.14|lo" */
+	},
+	{
+		.name = "vsp_discon",
+		.default_value = AT_SETTINGS_DEFAULT_VSP_DISCON,
+		.max_len = AT_SETTINGS_MAX_VSP_DISCON_LEN,
 	},
 	{
 		.name = "nfc_event",
@@ -619,6 +627,108 @@ static int validate_uuid_value(const char *value)
 		char c = value[i];
 		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
 		      (c >= 'A' && c <= 'F'))) {
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+
+/* Validate vsp_discon value - format: none|n or <controller>.<pin>|hi|lo[,pull=up|down|none] */
+static int validate_vsp_discon_value(const char *value)
+{
+	if (value == NULL || strlen(value) == 0) {
+		return -EINVAL;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(value, "none") == 0 || strcasecmp(value, "n") == 0) {
+		return 0;
+	}
+
+	/* Must be in format <controller>.<pin>|hi|lo[,pull=up|down|none] */
+	/* Find the pipe separator */
+	const char *pipe_pos = strchr(value, '|');
+	if (pipe_pos == NULL) {
+		return -EINVAL;
+	}
+
+	/* Extract controller.pin (before pipe) */
+	const char *dot_pos = strchr(value, '.');
+	if (dot_pos == NULL || dot_pos >= pipe_pos) {
+		return -EINVAL;
+	}
+
+	/* Extract controller number */
+	size_t controller_len = (size_t)(dot_pos - value);
+	if (controller_len == 0 || controller_len >= 8) {
+		return -EINVAL;
+	}
+	char controller_str[8];
+	memcpy(controller_str, value, controller_len);
+	controller_str[controller_len] = '\0';
+
+	/* Extract pin number */
+	size_t pin_len = (size_t)(pipe_pos - dot_pos - 1);
+	if (pin_len == 0 || pin_len >= 8) {
+		return -EINVAL;
+	}
+	char pin_str[8];
+	memcpy(pin_str, dot_pos + 1, pin_len);
+	pin_str[pin_len] = '\0';
+
+	/* Validate controller is a number */
+	char *endptr;
+	unsigned long controller = strtoul(controller_str, &endptr, 10);
+	if (*endptr != '\0' || controller > 255) {
+		return -EINVAL;
+	}
+
+	/* Validate pin is a number */
+	unsigned long pin = strtoul(pin_str, &endptr, 10);
+	if (*endptr != '\0' || pin > 255) {
+		return -EINVAL;
+	}
+
+	/* Extract polarity and optional pull parameter (after pipe) */
+	const char *polarity_start = pipe_pos + 1;
+	if (*polarity_start == '\0') {
+		return -EINVAL;
+	}
+
+	/* Find comma (if pull parameter is present) */
+	const char *comma_pos = strchr(polarity_start, ',');
+	const char *polarity_end = comma_pos != NULL ? comma_pos : (polarity_start + strlen(polarity_start));
+	
+	/* Extract polarity */
+	size_t polarity_len = (size_t)(polarity_end - polarity_start);
+	if (polarity_len == 0 || polarity_len >= 4) {
+		return -EINVAL;
+	}
+	char polarity_str[4];
+	memcpy(polarity_str, polarity_start, polarity_len);
+	polarity_str[polarity_len] = '\0';
+
+	/* Validate polarity is hi or lo (case-insensitive) */
+	if (strcasecmp(polarity_str, "hi") != 0 && strcasecmp(polarity_str, "lo") != 0) {
+		return -EINVAL;
+	}
+
+	/* If comma is present, validate pull parameter */
+	if (comma_pos != NULL) {
+		const char *pull_start = comma_pos + 1;
+		if (strncmp(pull_start, "pull=", 5) != 0) {
+			return -EINVAL;
+		}
+		pull_start += 5;
+		if (*pull_start == '\0') {
+			return -EINVAL;
+		}
+		
+		/* Validate pull is up, down, or none (case-insensitive) */
+		if (strcasecmp(pull_start, "up") != 0 &&
+		    strcasecmp(pull_start, "down") != 0 &&
+		    strcasecmp(pull_start, "none") != 0) {
 			return -EINVAL;
 		}
 	}
@@ -1090,6 +1200,11 @@ int at_settings_set_string(const char *name, const char *value)
 		if (err < 0) {
 			return err;
 		}
+	} else if (strcmp(name, "vsp_discon") == 0) {
+		err = validate_vsp_discon_value(value);
+		if (err < 0) {
+			return err;
+		}
 	} else if (strcmp(name, "uart_flow") == 0) {
 		err = validate_bondable_value(value);
 		if (err < 0) {
@@ -1287,6 +1402,17 @@ int at_settings_get_string_allowed_values(const char *name, char *buffer, size_t
 			return -ERANGE;
 		}
 		strncpy(buffer, "none|<controller>.<pin>|hi|lo", buffer_size - 1);
+		buffer[buffer_size - 1] = '\0';
+		return 0;
+	}
+
+	/* Handle vsp_discon allowed values */
+	if (strcmp(name, "vsp_discon") == 0) {
+		/* Return format description */
+		if (buffer_size < 48) {
+			return -ERANGE;
+		}
+		strncpy(buffer, "none|n|<controller>.<pin>|hi|lo[,pull=up|down|none]", buffer_size - 1);
 		buffer[buffer_size - 1] = '\0';
 		return 0;
 	}

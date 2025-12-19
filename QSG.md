@@ -524,6 +524,25 @@ Hello from peripheral to central.
 ### Disconnecting a VSP Mode Connection
 Since AT command processing is disabled during the transparent VSP connection it is not possible to issue like `AT+CONNECTX` to disconnect. The only way to disconnect is either by resetting one of the devices or by asserting a UART break condition on either devices.
 
+### VSP Mode Autoconnect
+To simplify using ZAPHOD as a UART cable replacement for retro-fitting applications, it is possible to enable a VSP autoconnect mode by setting `ATS vsp_autoconnect` with a target MAC address and optional timeout. When this config key is set on the central, it will automatically scan for the MAC address and when found it tries to establish a VSP connection in the same way as `AT+VSPCON` does. It does this automatically after power up, reset or after a disconnect of an existing VSP connection, hence trying to keep a transparent VSP connection alive as best as possible.
+
+**On the central**:
+
+```
+ATS vsp_autoconnect=DCC44A3890F8
+OK
+VSP_AUTOCONNECT_FOUND
+CONNECTED id=0,mac=DCC44A3890F8
+VSP_MODE_ACTIVE id=0
+```
+
+**On the peripheral:**
+
+```
+CONNECTED id=0,mac=EDFF171014B4
+VSP_MODE_ACTIVE id=0
+```
 
 
 

@@ -1062,6 +1062,7 @@ static void at_process_command(const char *cmd)
 					  strcmp(name_buf, "vsp_rx_props") == 0 ||
 					  strcmp(name_buf, "vsp_autoconnect") == 0 ||
 					  strcmp(name_buf, "adv_autostart") == 0 ||
+					  strcmp(name_buf, "vsp_discon") == 0 ||
 					  strcmp(name_buf, "gattsrd_event") == 0 ||
 					  strcmp(name_buf, "gpio_conn") == 0 ||
 					  strcmp(name_buf, "gpio_ovfl") == 0 ||
@@ -1187,6 +1188,11 @@ static void at_process_command(const char *cmd)
 				/* If vsp_autoconnect was changed, apply the new setting */
 				if (strcmp(name_buf, "vsp_autoconnect") == 0) {
 					at_ble_apply_vsp_autoconnect();
+				}
+				/* If vsp_discon was changed, apply the new setting */
+				if (strcmp(name_buf, "vsp_discon") == 0) {
+					extern void at_ble_apply_vsp_discon_setting(void);
+					at_ble_apply_vsp_discon_setting();
 				}
 				/* If uart_flow was changed, apply the new setting */
 				if (strcmp(name_buf, "uart_flow") == 0) {
@@ -5024,6 +5030,13 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
+		/* Sanity check: reject AT+CONNECT if vsp_autoconnect is enabled */
+		/* This prevents conflicts if VSP autoconnect would trigger a connection as well */
+		if (at_ble_is_vsp_autoconnect_enabled()) {
+			at_uart_send_line("ERROR: vsp_autoconnect is enabled");
+			return;
+		}
+
 		/* Attempt connection (asynchronous - callback will send status) */
 		at_ble_connect(mac_bytes, phy_value, addr_type_value);
 		/* Command properly formatted - return OK immediately */
@@ -5199,6 +5212,20 @@ static void at_process_command(const char *cmd)
 		/* MAC address is mandatory */
 		if (!has_mac) {
 			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Sanity check: reject AT+VSPCON if vsp_autoconnect is enabled */
+		/* This prevents conflicts if VSP autoconnect would trigger a connection as well */
+		if (at_ble_is_vsp_autoconnect_enabled()) {
+			at_uart_send_line("ERROR: vsp_autoconnect is enabled");
+			return;
+		}
+
+		/* Sanity check: reject AT+VSPCON if there are active non-VSP connections */
+		/* AT command parsing is disabled in VSP mode, so we can't have both */
+		if (at_ble_has_active_non_vsp_connections()) {
+			at_uart_send_line("ERROR: active non-VSP connection exists");
 			return;
 		}
 

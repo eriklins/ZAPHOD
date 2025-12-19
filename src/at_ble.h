@@ -86,12 +86,18 @@ void at_ble_apply_vsp_periph_setting(void);
 void at_ble_apply_gpio_conn_setting(void);
 /* Apply gpio_ovfl setting from ATS configuration */
 void at_ble_apply_gpio_ovfl_setting(void);
+/* Apply vsp_discon setting from ATS configuration */
+void at_ble_apply_vsp_discon_setting(void);
 /* Apply passkey setting from ATS configuration */
 void at_ble_apply_passkey_setting(void);
 /* Trigger GPIO overflow indicator (called from UART overflow detection) */
 void at_ble_trigger_gpio_ovfl(void);
 /* Apply vsp_autoconnect setting from ATS configuration */
 void at_ble_apply_vsp_autoconnect(void);
+/* Check if vsp_autoconnect is enabled */
+bool at_ble_is_vsp_autoconnect_enabled(void);
+/* Check if there are active non-VSP connections */
+bool at_ble_has_active_non_vsp_connections(void);
 uint8_t at_get_supported_phys(void);
 int at_ble_bond_delete(const uint8_t *mac_addr);
 int at_ble_bond_delete_all(void);

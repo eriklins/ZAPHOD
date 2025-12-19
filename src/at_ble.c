@@ -446,6 +446,26 @@ static struct gpio_ovfl_config gpio_ovfl_cfg = {
 static struct k_work_delayable gpio_ovfl_trigger_work;
 static struct k_work_delayable gpio_ovfl_reset_work;
 
+struct vsp_discon_gpio_config {
+	bool enabled;
+	const struct device *gpio_dev;
+	uint8_t controller;
+	uint8_t pin;
+	bool trigger_high; /* true for hi, false for lo */
+	uint32_t pull_flags; /* GPIO_PULL_UP, GPIO_PULL_DOWN, or 0 for none */
+	struct gpio_callback callback;
+	struct k_work work;
+};
+
+static struct vsp_discon_gpio_config vsp_discon_cfg = {
+	.enabled = false,
+	.gpio_dev = NULL,
+	.controller = 0,
+	.pin = 0,
+	.trigger_high = true,
+	.pull_flags = 0,
+};
+
 /* Count of active connections (for GPIO indicator) */
 static uint8_t active_connection_count = 0;
 
@@ -1353,6 +1373,185 @@ void at_ble_apply_gpio_ovfl_setting(void)
 	gpio_ovfl_cfg.active_high = active_high;
 }
 
+/* VSP disconnect GPIO work handler */
+static void vsp_discon_gpio_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	/* Only disconnect if VSP mode is active */
+	if (!at_ble_is_vsp_mode_active()) {
+		return;
+	}
+
+	/* Disconnect VSP connection */
+	at_ble_disconnect_vsp();
+}
+
+/* VSP disconnect GPIO interrupt callback */
+static void vsp_discon_gpio_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(pins);
+
+	/* Submit work to handle in work queue context */
+	k_work_submit(&vsp_discon_cfg.work);
+}
+
+/* Apply vsp_discon setting from ATS configuration */
+void at_ble_apply_vsp_discon_setting(void)
+{
+	char vsp_discon_str[32];
+	int ret = at_settings_get_string("vsp_discon", vsp_discon_str, sizeof(vsp_discon_str));
+
+	/* Disable previous configuration if any */
+	if (vsp_discon_cfg.enabled && vsp_discon_cfg.gpio_dev != NULL) {
+		/* Cancel any pending work */
+		k_work_cancel(&vsp_discon_cfg.work);
+		/* Disable interrupt */
+		gpio_pin_interrupt_configure(vsp_discon_cfg.gpio_dev, vsp_discon_cfg.pin, GPIO_INT_DISABLE);
+		gpio_remove_callback(vsp_discon_cfg.gpio_dev, &vsp_discon_cfg.callback);
+		vsp_discon_cfg.enabled = false;
+		vsp_discon_cfg.gpio_dev = NULL;
+	}
+
+	/* Default: disabled */
+	if (ret < 0) {
+		return;
+	}
+
+	/* Check if disabled */
+	if (strcasecmp(vsp_discon_str, "none") == 0 || strcasecmp(vsp_discon_str, "n") == 0) {
+		return;
+	}
+
+	/* Parse format: <controller>.<pin>|hi|lo[,pull=up|down|none] */
+	const char *dot_pos = strchr(vsp_discon_str, '.');
+	const char *pipe_pos = strchr(vsp_discon_str, '|');
+	if (dot_pos == NULL || pipe_pos == NULL || dot_pos >= pipe_pos) {
+		printk("Invalid vsp_discon format\n");
+		return;
+	}
+
+	/* Extract controller number */
+	size_t controller_len = (size_t)(dot_pos - vsp_discon_str);
+	if (controller_len == 0 || controller_len >= 8) {
+		printk("Invalid vsp_discon controller\n");
+		return;
+	}
+	char controller_str[8];
+	memcpy(controller_str, vsp_discon_str, controller_len);
+	controller_str[controller_len] = '\0';
+
+	char *endptr;
+	unsigned long controller_num = strtoul(controller_str, &endptr, 10);
+	if (*endptr != '\0' || controller_num >= ARRAY_SIZE(gpio_controllers)) {
+		printk("Invalid vsp_discon controller number\n");
+		return;
+	}
+
+	/* Extract pin number */
+	size_t pin_len = (size_t)(pipe_pos - dot_pos - 1);
+	if (pin_len == 0 || pin_len >= 8) {
+		printk("Invalid vsp_discon pin\n");
+		return;
+	}
+	char pin_str[8];
+	memcpy(pin_str, dot_pos + 1, pin_len);
+	pin_str[pin_len] = '\0';
+
+	unsigned long pin_num = strtoul(pin_str, &endptr, 10);
+	if (*endptr != '\0' || pin_num > 255) {
+		printk("Invalid vsp_discon pin number\n");
+		return;
+	}
+
+	/* Extract polarity and optional pull parameter */
+	const char *polarity_start = pipe_pos + 1;
+	const char *comma_pos = strchr(polarity_start, ',');
+	const char *polarity_end = comma_pos != NULL ? comma_pos : (polarity_start + strlen(polarity_start));
+	
+	size_t polarity_len = (size_t)(polarity_end - polarity_start);
+	if (polarity_len == 0 || polarity_len >= 4) {
+		printk("Invalid vsp_discon polarity\n");
+		return;
+	}
+	char polarity_str[4];
+	memcpy(polarity_str, polarity_start, polarity_len);
+	polarity_str[polarity_len] = '\0';
+
+	bool trigger_high = false;
+	if (strcasecmp(polarity_str, "hi") == 0) {
+		trigger_high = true;
+	} else if (strcasecmp(polarity_str, "lo") == 0) {
+		trigger_high = false;
+	} else {
+		printk("Invalid vsp_discon polarity (must be hi or lo)\n");
+		return;
+	}
+
+	/* Parse optional pull parameter (default: none) */
+	uint32_t pull_flags = 0;
+	if (comma_pos != NULL) {
+		const char *pull_start = comma_pos + 1;
+		if (strncmp(pull_start, "pull=", 5) == 0) {
+			pull_start += 5;
+			if (strcasecmp(pull_start, "up") == 0) {
+				pull_flags = GPIO_PULL_UP;
+			} else if (strcasecmp(pull_start, "down") == 0) {
+				pull_flags = GPIO_PULL_DOWN;
+			} else if (strcasecmp(pull_start, "none") == 0) {
+				pull_flags = 0;
+			} else {
+				printk("Invalid vsp_discon pull parameter (must be up, down, or none)\n");
+				return;
+			}
+		}
+	}
+
+	/* Get GPIO controller device */
+	const struct device *gpio_dev = gpio_controllers[controller_num];
+	if (gpio_dev == NULL || !device_is_ready(gpio_dev)) {
+		printk("GPIO controller %lu not available\n", controller_num);
+		return;
+	}
+
+	/* Configure GPIO pin as input with pull resistor */
+	uint32_t pin_flags = GPIO_INPUT | pull_flags;
+	int err = gpio_pin_configure(gpio_dev, (uint8_t)pin_num, pin_flags);
+	if (err != 0) {
+		printk("Failed to configure GPIO %lu.%lu (err %d)\n", controller_num, pin_num, err);
+		return;
+	}
+
+	/* Initialize work item */
+	k_work_init(&vsp_discon_cfg.work, vsp_discon_gpio_work_handler);
+
+	/* Initialize callback */
+	gpio_init_callback(&vsp_discon_cfg.callback, vsp_discon_gpio_callback, BIT(pin_num));
+	err = gpio_add_callback(gpio_dev, &vsp_discon_cfg.callback);
+	if (err != 0) {
+		printk("Failed to add GPIO callback (err %d)\n", err);
+		return;
+	}
+
+	/* Configure interrupt for edge detection */
+	uint32_t int_flags = trigger_high ? GPIO_INT_EDGE_RISING : GPIO_INT_EDGE_FALLING;
+	err = gpio_pin_interrupt_configure(gpio_dev, (uint8_t)pin_num, int_flags);
+	if (err != 0) {
+		gpio_remove_callback(gpio_dev, &vsp_discon_cfg.callback);
+		printk("Failed to configure GPIO interrupt (err %d)\n", err);
+		return;
+	}
+
+	/* Store configuration */
+	vsp_discon_cfg.enabled = true;
+	vsp_discon_cfg.gpio_dev = gpio_dev;
+	vsp_discon_cfg.controller = (uint8_t)controller_num;
+	vsp_discon_cfg.pin = (uint8_t)pin_num;
+	vsp_discon_cfg.trigger_high = trigger_high;
+	vsp_discon_cfg.pull_flags = pull_flags;
+}
+
 /* Trigger GPIO overflow indicator (called from UART ISR via work queue) */
 void at_ble_trigger_gpio_ovfl(void)
 {
@@ -1733,6 +1932,9 @@ int at_ble_init(void)
 
 	/* Apply adv_autostart setting */
 	at_ble_apply_adv_autostart();
+
+	/* Apply vsp_discon setting */
+	at_ble_apply_vsp_discon_setting();
 
 	/* Apply gattsrd_event setting */
 	at_ble_apply_gattsrd_event_setting();
@@ -2785,12 +2987,28 @@ static void vsp_periph_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 			continue;
 		}
 		bt_addr_le_t *peer = &ccc_data->cfg[i].peer;
-		uint8_t id = ccc_data->cfg[i].id;
 		if (bt_addr_le_cmp(peer, BT_ADDR_LE_ANY) == 0) {
 			continue;
 		}
-		conn_ref = bt_conn_lookup_addr_le(id, peer);
-		if (conn_ref != NULL) {
+		
+		/* Find connection in conn_slot by matching address - this ensures we use */
+		/* the connection object from connected() callback, which is guaranteed to be valid */
+		struct conn_slot *slot = NULL;
+		for (uint8_t j = 0; j < CONFIG_BT_MAX_CONN; j++) {
+			if (conn_slots[j].in_use && conn_slots[j].conn != NULL) {
+				const bt_addr_le_t *slot_addr = bt_conn_get_dst(conn_slots[j].conn);
+				if (slot_addr != NULL && 
+				    slot_addr->type == peer->type &&
+				    memcmp(slot_addr->a.val, peer->a.val, 6) == 0) {
+					slot = &conn_slots[j];
+					break;
+				}
+			}
+		}
+		
+		if (slot != NULL && slot->conn != NULL) {
+			/* Use connection from conn_slot - this is the connection from connected() callback */
+			conn_ref = bt_conn_ref(slot->conn); /* Take a reference */
 			notify = (cval & BT_GATT_CCC_NOTIFY) != 0;
 			indicate = (cval & BT_GATT_CCC_INDICATE) != 0;
 			break;
@@ -3453,6 +3671,30 @@ static struct conn_slot *conn_slot_find_by_conn(struct bt_conn *conn)
 bool at_ble_is_vsp_mode_active(void)
 {
 	return (conn_slot_find_vsp_active() != NULL) || vsp_periph.active;
+}
+
+bool at_ble_is_vsp_autoconnect_enabled(void)
+{
+	char vsp_autoconnect_str[64];
+	int ret = at_settings_get_string("vsp_autoconnect", vsp_autoconnect_str, sizeof(vsp_autoconnect_str));
+	if (ret < 0) {
+		return false;
+	}
+	return (strcasecmp(vsp_autoconnect_str, "n") != 0);
+}
+
+bool at_ble_has_active_non_vsp_connections(void)
+{
+	/* Check all connection slots for active non-VSP connections */
+	for (uint8_t i = 0; i < CONFIG_BT_MAX_CONN; i++) {
+		if (conn_slots[i].in_use && conn_slots[i].conn != NULL) {
+			/* If this connection is not a VSP connection, we have an active non-VSP connection */
+			if (!conn_slots[i].is_vsp && !conn_slots[i].vsp_mode_active) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void at_ble_vsp_trigger_uart_forward(void)
@@ -6406,14 +6648,10 @@ static void vsp_adv_restart_handler(struct k_work *work)
 	char adv_autostart_str[32];
 	int ret = at_settings_get_string("adv_autostart", adv_autostart_str, sizeof(adv_autostart_str));
 	if (ret < 0 || adv_autostart_str[0] == 'n' || adv_autostart_str[0] == 'N') {
-		printk("VSP_PERIPH: adv restart skipped (ret=%d, val=%c)\n",
-		       ret, ret >= 0 ? adv_autostart_str[0] : '?');
 		return;
 	}
 
 	int adv_ret = at_ble_adv_restart();
-	printk("VSP_PERIPH: adv restart attempt %u ret=%d\n", vsp_adv_restart_attempts, adv_ret);
-
 	if (adv_ret != 0 && vsp_adv_restart_attempts < 1) {
 		/* Retry once after a short delay */
 		vsp_adv_restart_attempts++;

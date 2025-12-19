@@ -232,6 +232,23 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS vsp_autoconnect=001122334455` enables autoconnect with default timeout (30s) and random address type
      - Example: `ATS vsp_autoconnect=001122334455,timeout=60,type=0` enables autoconnect with 60-second timeout and public address type
      - Example: `ATS vsp_autoconnect=001122334455,timeout=0` enables autoconnect with infinite scanning (no timeout)
+  - `vsp_discon` - GPIO pin to trigger VSP disconnection (string setting, default: `none`, values: `none|n|<controller>.<pin>|hi|lo[,pull=up|down|none]`)
+     - `none` or `n` - Disabled (default)
+     - `<controller>.<pin>` - GPIO controller number and pin number (e.g., `1.13` for GPIO controller 1, pin 13)
+     - `hi` - Trigger on rising edge (pin goes high)
+     - `lo` - Trigger on falling edge (pin goes low)
+     - `pull=up|down|none` - Optional internal pull resistor configuration (default: `none`)
+       - `pull=up` - Enable internal pull-up resistor
+       - `pull=down` - Enable internal pull-down resistor
+       - `pull=none` - No pull resistor (default)
+     - When the configured GPIO pin reaches the trigger level during an active VSP connection, the connection is automatically disconnected
+     - This is useful when UART break detection is not available (e.g., USB CDC ACM or certain USB UART adapters)
+     - The GPIO interrupt is only active when VSP mode is active
+     - Example: `ATS vsp_discon=?` returns `none|n|<controller>.<pin>|hi|lo[,pull=up|down|none]`
+     - Example: `ATS vsp_discon=none` disables GPIO-based disconnection
+     - Example: `ATS vsp_discon=1.13|lo` configures GPIO 1.13 to disconnect on falling edge with no pull resistor
+     - Example: `ATS vsp_discon=1.13|lo,pull=up` configures GPIO 1.13 to disconnect on falling edge with pull-up resistor
+     - Example: `ATS vsp_discon=9.0|hi,pull=down` configures GPIO 9.0 to disconnect on rising edge with pull-down resistor
 - **NFC Parameters:**
   - `nfc_event` - Enable/disable NFC asynchronous events on the AT UART (string setting, default: `n`, values: `y|Y|n|N`)
      - `y` or `Y` - Enable NFC events (sent when an NFC reader field is detected, removed, or the NDEF payload is read)

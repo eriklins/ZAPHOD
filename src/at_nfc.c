@@ -268,7 +268,6 @@ int at_nfc_init(void)
 		return err;
 	}
 
-	printk("NFC: init done (rc=0x%08x)\n", (unsigned int)err);
 	return 0;
 }
 
