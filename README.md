@@ -2,8 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.3.3
-  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.3.3, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 ## Table of Contents
 
@@ -160,7 +159,7 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS passkey=123456` sets a fixed passkey of 123456
      - Example: `ATS passkey=000000` sets a fixed passkey of 000000
 - **BLE Advertising Parameters:**
-  - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
+  - `adv_autostart` - Automatically load saved advertisement data and start advertising on boot and after disconnect (string setting, default: `n`, values: `n|N|<adv_type>|<adv_int>`)
      - `n` or `N` - Disable autostart (default)
      - `<adv_type>|<adv_int>` - Enable autostart with specified advertising type and interval
        - `adv_type` - Advertising type: `ADV_IND`, `ADV_DIRECT_IND`, `ADV_SCAN_IND`, or `ADV_NONCONN_IND`
@@ -168,6 +167,7 @@ Set or query persistent configuration values (ATS).
      - On startup, if not `n` or `N`, the system will:
        1. Load saved advertisement and scan response data (using `AT+ADVLOAD`)
        2. Start advertising with the specified type and interval (using `AT+ADVSTART`)
+     - After a disconnect, if not `n` or `N`, the system will automatically restart advertising using the same procedure
      - If loading fails (e.g., no saved data), autostart is skipped (logged but non-fatal)
      - If starting advertising fails, autostart is skipped (logged but non-fatal)
      - Example: `ATS adv_autostart=?` returns the current autostart setting
@@ -288,12 +288,14 @@ Scanning listens for nearby advertisement packets to discover devices; filters l
 - `AT+SCANFILTER rssi=<n>[,mac=<addr>][,name=<name>][,dups=yes|no]` - Set scan filter
   - `rssi=<n>` - Filter advertisements by RSSI (only show RSSI >= -n dBm)
   - `mac=<addr>` - Filter advertisements by MAC address (12-digit hex, e.g., `AABBCCDDEEFF`)
-  - `name=<name>` - Filter advertisements by device name (e.g., `name="Device Name"` or `name=DeviceName`)
+  - `name=<name>` - Filter advertisements by device name (substring match, case-insensitive)
+    - Matches any device name that contains the specified string (e.g., `name="ZAPHOD"` matches "ZAPHOD", "ZAPHOD-1", "MyZAPHODDevice", etc.)
+    - The match is case-insensitive (e.g., `name="zaphod"` matches "ZAPHOD", "Zaphod", etc.)
   - `dups=yes|no` - Control duplicate advertisement filtering (`yes` = show duplicates, `no` = suppress duplicates, default: `yes`)
   - Multiple filters can be combined with commas (e.g., `rssi=50,mac=AABBCCDDEEFF,name="MyDevice",dups=no`)
   - Example: `AT+SCANFILTER rssi=50` filters to show only advertisements with RSSI >= -50 dBm
   - Example: `AT+SCANFILTER mac=AABBCCDDEEFF` filters to show only advertisements from the specified MAC address
-  - Example: `AT+SCANFILTER name="MyDevice"` filters to show only advertisements with the specified device name
+  - Example: `AT+SCANFILTER name="ZAPHOD"` filters to show only advertisements with device names containing "ZAPHOD" (case-insensitive)
   - Example: `AT+SCANFILTER dups=no` suppresses duplicate advertisements
   - Returns `OK` on success
 - `AT+SCANFILTERX` - Clear all scan filters (RSSI, MAC address, name, and duplicate setting)
@@ -428,9 +430,9 @@ Commands for acting as a peripheral: compose advertising data, host services, an
 #### Advertising Commands
 Build, save, load, and start/stop legacy (1M) advertising with optional scan response data.
 
-**Note on Flags AD Element**: The underlying BLE stack does **not** automatically add the Flags AD element (0x01) to advertisement data. If you need the Flags element (recommended for connectable advertising types like `ADV_IND` and `ADV_DIRECT_IND`), you must explicitly add it using `AT+ADVADD`. The Flags element indicates device discoverability and capabilities. For example, `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags indicating general discoverable mode with no BR/EDR support. This is especially important for compatibility with Android devices and other platforms that expect the Flags element in connectable advertisements.
+**Note on Flags AD Element**: The underlying BLE stack does **not** automatically add the Flags AD element (0x01) to advertisement data. If you need the Flags element (recommended for connectable advertising types like `ADV_IND` and `ADV_DIRECT_IND`), you must explicitly add it using `AT+ADVADD`. The Flags element indicates device discoverability and capabilities. For example, `AT+ADVADD ad=0x01,data=06` adds flags indicating general discoverable mode with no BR/EDR support. This is especially important for compatibility with Android devices and other platforms that expect the Flags element in connectable advertisements.
 
-- `AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>][,fmt=<hex|asc>],data=<hex>|"<ascii>"` - Add an element to advertisement or scan response data
+- `AT+ADVADD [rpt=<adv|scn>][,ad=0x<hex>],data=<hex>|"<ascii>"` - Add an element to advertisement or scan response data
   - `rpt=<adv|scn>` - Report type (optional, default: `adv`)
     - `adv` - Add to advertisement data (default)
     - `scn` - Add to scan response data
@@ -441,12 +443,10 @@ Build, save, load, and start/stop legacy (1M) advertising with optional scan res
        - `0x0A` - TX power level
        - `0x07` - Complete 128-bit UUIDs
        - `0xFF` - Manufacturer-specific data
-  - `fmt=<hex|asc>` - Data format (optional, default: `hex`)
-    - `hex` - Data is provided as a hex string (e.g., `data=30313233`)
-    - `asc` - Data is provided as an ASCII string in double quotes (e.g., `data="0123"`)
   - `data=<hex>` or `data="<ascii>"` - Data payload (mandatory)
-    - For `fmt=hex` (default): ASCII hex string (e.g., `data=30313233` for bytes 0x30, 0x31, 0x32, 0x33)
-    - For `fmt=asc`: ASCII string in double quotes (e.g., `data="MyDevice"`)
+    - Format is automatically detected based on whether the data is quoted:
+      - Unquoted: ASCII hex string (e.g., `data=30313233` for bytes 0x30, 0x31, 0x32, 0x33)
+      - Quoted: ASCII string in double quotes (e.g., `data="MyDevice"`)
   - Multiple parameters are separated by commas
   - Returns `OK,idx=<n>` if the element was successfully added, where `<n>` is the 0-based index of the added element
   - Returns `ERROR` on invalid parameters, data too long, or buffer full
@@ -454,25 +454,25 @@ Build, save, load, and start/stop legacy (1M) advertising with optional scan res
   - Maximum 10 elements per report type (advertisement or scan response)
   - Maximum 253 bytes per element (extended advertising support)
   - The returned index can be used with `AT+ADVCHANGE` to modify the element later
-  - Example: `AT+ADVADD rpt=adv,ad=0x09,fmt=asc,data="MyDevice"` adds complete local name "MyDevice" to advertisement data and returns `OK,idx=0`
-  - Example: `AT+ADVADD ad=0x01,fmt=hex,data=06` adds flags (0x06 = general discoverable, no BR/EDR) to advertisement data and returns `OK,idx=1`
-  - Example: `AT+ADVADD rpt=scn,ad=0x09,fmt=asc,data="More Info"` adds complete local name "More Info" to scan response data and returns `OK,idx=0`
-- `AT+ADVCHANGE rpt=<adv|scn>,idx=<n>[,fmt=<hex|asc>],data=<hex>|"<ascii>"` - Modify an existing advertisement or scan response element by index
+  - Example: `AT+ADVADD rpt=adv,ad=0x09,data="MyDevice"` adds complete local name "MyDevice" to advertisement data and returns `OK,idx=0`
+  - Example: `AT+ADVADD ad=0x01,data=06` adds flags (0x06 = general discoverable, no BR/EDR) to advertisement data and returns `OK,idx=1`
+  - Example: `AT+ADVADD rpt=scn,ad=0x09,data="More Info"` adds complete local name "More Info" to scan response data and returns `OK,idx=0`
+- `AT+ADVCHANGE rpt=<adv|scn>,idx=<n>,data=<hex>|"<ascii>"` - Modify an existing advertisement or scan response element by index
   - `rpt=<adv|scn>` - Report type (mandatory)
     - `adv` - Modify element in advertisement data
     - `scn` - Modify element in scan response data
   - `idx=<n>` - Element index (mandatory, 0-based, returned by `AT+ADVADD`)
-  - `fmt=<hex|asc>` - Data format (optional, default: `hex`)
-    - `hex` - Data is provided as a hex string (e.g., `data=30313233`)
-    - `asc` - Data is provided as an ASCII string in double quotes (e.g., `data="0123"`)
   - `data=<hex>` or `data="<ascii>"` - New data payload (mandatory)
+    - Format is automatically detected based on whether the data is quoted:
+      - Unquoted: ASCII hex string (e.g., `data=30313233`)
+      - Quoted: ASCII string in double quotes (e.g., `data="NewName"`)
     - **Important**: The data length must exactly match the original data length from `AT+ADVADD`
     - The AD type and data length cannot be changed, only the data bytes
   - Returns `OK` if the element was successfully modified
   - Returns `ERROR` on invalid parameters, index out of bounds, or data length mismatch
   - The index becomes invalid if `AT+ADVCLR` is called for the respective report type
-  - Example: `AT+ADVCHANGE rpt=adv,idx=0,fmt=asc,data="NewName"` modifies the element at index 0 in advertisement data (must be same length as original)
-  - Example: `AT+ADVCHANGE rpt=adv,idx=1,fmt=hex,data=07` modifies the element at index 1 in advertisement data (must be same length as original)
+  - Example: `AT+ADVCHANGE rpt=adv,idx=0,data="NewName"` modifies the element at index 0 in advertisement data (must be same length as original)
+  - Example: `AT+ADVCHANGE rpt=adv,idx=1,data=07` modifies the element at index 1 in advertisement data (must be same length as original)
 - `AT+ADVCLR [rpt=<adv|scn>]` - Clear advertisement and/or scan response data
   - `rpt=<adv|scn>` - Optional report type to clear (if omitted, clears both)
      - `adv` - Clear only advertisement data
@@ -632,20 +632,28 @@ Compose and register services/characteristics/descriptors hosted by ZAPHOD, and 
   - Returns `ERROR` if registration fails (e.g., invalid composition, memory error)
   - **Note**: Once registered, services cannot be modified. To change the GATT table, services must be unregistered first (feature to be implemented)
   - **Example**: `AT+GATTSREG` registers all composed services
-- `AT+GATTSUPD svc=<n>,char=<n>[,fmt=hex|asc],data=<hex|"ASCII">` - Update a characteristic value on the GATT server
+- `AT+GATTSUPD svc=<n>,char=<n>,data=<hex|"ASCII">` - Update a characteristic value on the GATT server
   - `svc=<n>` - Service index (from GATT table, mandatory)
   - `char=<n>` - Characteristic index within the service (mandatory)
-  - `fmt=hex|asc` - Optional format specifier (default: `hex`)
-    - `fmt=hex` - Data is provided as an ASCII hex string (e.g., `data=010203`)
-    - `fmt=asc` - Data is provided as an ASCII string in double quotes (e.g., `data="Hello World"`)
   - `data=<hex>` or `data="<ASCII>"` - Data to update (mandatory)
-    - For `fmt=hex` (default): ASCII hex string (e.g., `data=010203` for bytes 0x01, 0x02, 0x03)
-    - For `fmt=asc`: ASCII string in double quotes, can contain spaces (e.g., `data="Hello World"`)
+    - If quoted (e.g., `data="Hello World"`), the format is automatically treated as ASCII
+    - If not quoted (e.g., `data=010203`), the format is automatically treated as hex
   - The service must be registered (via `AT+GATTSREG`) before updating characteristic values
   - If the characteristic supports notifications or indications, subscribed clients will automatically receive the updated value
   - Returns `OK` on success, `ERROR` if the service/characteristic is not found, not registered, or if data parsing fails
   - Example: `AT+GATTSUPD svc=0,char=0,data=010203` - Update characteristic 0 in service 0 with hex data
-  - Example: `AT+GATTSUPD svc=0,char=0,fmt=asc,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
+  - Example: `AT+GATTSUPD svc=0,char=0,data="Hello"` - Update characteristic 0 in service 0 with ASCII string
+- `AT+GATTSDEVNAME <name>|"<name>"` - Set the BLE device name (GAP service Device Name characteristic)
+  - `<name>` or `"<name>"` - Device name to set (mandatory)
+    - If quoted (e.g., `"MyDevice"`), the format is automatically treated as ASCII
+    - If not quoted (e.g., `5A6570687972`), the format is automatically treated as hex
+  - This command modifies the Device Name characteristic (UUID 0x2A00) in the Generic Access Profile (GAP) service (UUID 0x1800)
+  - The device name is used in BLE advertisements and is visible to scanning devices
+  - Requires `CONFIG_BT_DEVICE_NAME_DYNAMIC=y` to be enabled in the build configuration
+  - Returns `OK` on success, `ERROR` if the name is invalid, too long, or if dynamic device name is not supported
+  - The maximum device name length is 248 bytes (BLE specification limit)
+  - Example: `AT+GATTSDEVNAME "MyDevice"` - Set device name to "MyDevice" (ASCII format)
+  - Example: `AT+GATTSDEVNAME 5A6570687972` - Set device name to "Zephyr" (hex format)
 
 ### BLE Central or Peripheral Role Commands
 Role-agnostic BLE commands which can be used in both central and peripheral role.

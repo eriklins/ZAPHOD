@@ -120,6 +120,7 @@ int at_ble_gatts_parse_properties(const char *props_str, uint8_t *properties);
 int at_ble_gatts_parse_permissions(const char *perm_str, uint8_t *perm_flags);
 int at_ble_gatts_register(void);
 int at_ble_gatts_update_char(uint16_t svc_index, uint16_t char_index, const char *data_str, bool fmt_ascii);
+int at_ble_set_device_name(const char *name_str, bool fmt_ascii);
 
 #endif /* AT_BLE_H__ */
 

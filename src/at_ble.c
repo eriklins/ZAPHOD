@@ -170,6 +170,7 @@ static struct gatt_server_service *gatt_server_services = NULL;
 static uint16_t gatt_server_svc_count = 0;
 static struct k_work_delayable vsp_adv_restart_work;
 static uint8_t vsp_adv_restart_attempts = 0;
+static struct k_work_delayable adv_autostart_restart_work;
 
 /* Work queue item for processing scan results */
 #define AT_BLE_MAX_ADV_DATA_LEN 255
@@ -611,11 +612,11 @@ static void format_gatt_props(uint8_t props, char *buf, size_t buf_len)
 		pos += snprintf(buf + pos, buf_len - pos, "%srd", first ? "" : "|");
 		first = false;
 	}
-	if (props & BT_GATT_CHRC_WRITE_WITHOUT_RESP) {
+	if (props & BT_GATT_CHRC_WRITE) {
 		pos += snprintf(buf + pos, buf_len - pos, "%swrc", first ? "" : "|");
 		first = false;
 	}
-	if (props & BT_GATT_CHRC_WRITE) {
+	if (props & BT_GATT_CHRC_WRITE_WITHOUT_RESP) {
 		pos += snprintf(buf + pos, buf_len - pos, "%swrr", first ? "" : "|");
 		first = false;
 	}
@@ -699,9 +700,35 @@ static void process_scan_result_work(struct k_work *work)
 	/* Extract device name */
 	device_name = extract_device_name(ad, ad_len);
 
-	/* Apply name filter if set */
+	/* Apply name filter if set (substring match, case-insensitive) */
 	if (name_filter_enabled) {
-		if (device_name == NULL || strcmp(device_name, name_filter) != 0) {
+		if (device_name == NULL) {
+			return; /* Filter out this advertisement */
+		}
+		/* Case-insensitive substring search */
+		bool found = false;
+		size_t device_len = strlen(device_name);
+		size_t filter_len = strlen(name_filter);
+		
+		if (filter_len <= device_len) {
+			/* Check if filter is a substring of device name (case-insensitive) */
+			for (size_t i = 0; i <= device_len - filter_len; i++) {
+				bool match = true;
+				for (size_t j = 0; j < filter_len; j++) {
+					if (tolower((unsigned char)device_name[i + j]) !=
+					    tolower((unsigned char)name_filter[j])) {
+						match = false;
+						break;
+					}
+				}
+				if (match) {
+					found = true;
+					break;
+				}
+			}
+		}
+		
+		if (!found) {
 			return; /* Filter out this advertisement */
 		}
 	}
@@ -850,6 +877,7 @@ static int vsp_periph_parse_tx_props(const char *props_str, bool *out_read,
 static ssize_t gatt_char_read_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 				 void *buf, uint16_t len, uint16_t offset);
 static void vsp_adv_restart_handler(struct k_work *work);
+static void adv_autostart_restart_handler(struct k_work *work);
 static void gatt_server_free_ccc_structures(struct bt_gatt_attr *attrs, size_t attr_count);
 static void gatt_server_free_service(struct gatt_server_service *svc);
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err);
@@ -1512,6 +1540,9 @@ static void at_ble_apply_adv_autostart(void)
 		return;
 	}
 
+	/* Stop any existing advertising first (in case it's in a stopping state) */
+	at_ble_adv_stop(); /* Ignore errors - advertising might already be stopped */
+
 	/* Load saved advertisement data */
 	ret = at_ble_adv_load(false, true); /* Load both adv and scan */
 	if (ret < 0) {
@@ -1733,6 +1764,7 @@ int at_ble_init(void)
 	k_work_init(&vsp_svc_check_work, vsp_svc_check_handler);
 	k_work_init_delayable(&vsp_uart_forward_work, vsp_uart_forward_handler);
 	k_work_init_delayable(&vsp_adv_restart_work, vsp_adv_restart_handler);
+	k_work_init_delayable(&adv_autostart_restart_work, adv_autostart_restart_handler);
 	k_work_init(&gatt_server_write_work, process_gatt_server_write_work);
 	k_work_init(&gatt_server_read_work, process_gatt_server_read_work);
 	k_work_init(&gatt_server_sub_work, process_gatt_server_sub_work);
@@ -4536,6 +4568,9 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		k_work_schedule(&vsp_adv_restart_work, K_MSEC(250));
 	}
 
+	/* If adv_autostart is enabled, restart advertising after disconnect (with delay to allow stack cleanup) */
+	k_work_schedule(&adv_autostart_restart_work, K_MSEC(250));
+
 	/* If this was a VSP connection and autoconnect is configured, restart autoconnect scanning */
 	if (was_vsp) {
 		char vsp_autoconnect_str[64];
@@ -6353,6 +6388,12 @@ int at_ble_adv_restart(void)
 	return at_ble_adv_start(last_adv_type, last_adv_interval_ms, last_adv_phy);
 }
 
+static void adv_autostart_restart_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	at_ble_apply_adv_autostart();
+}
+
 static void vsp_adv_restart_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -8134,5 +8175,66 @@ cleanup:
 	}
 
 	return first_err;
+}
+
+int at_ble_set_device_name(const char *name_str, bool fmt_ascii)
+{
+#if defined(CONFIG_BT_DEVICE_NAME_DYNAMIC)
+	if (name_str == NULL) {
+		return -EINVAL;
+	}
+
+	/* BLE spec allows up to 248 bytes for device name, but use a reasonable limit */
+	/* CONFIG_BT_DEVICE_NAME_MAX may not be defined, so use a fixed size */
+#define MAX_DEVICE_NAME_LEN 248
+	char device_name[MAX_DEVICE_NAME_LEN + 1];
+	size_t name_len = 0;
+
+	if (fmt_ascii) {
+		/* ASCII format: copy directly, but check length */
+		size_t len = strlen(name_str);
+		if (len > MAX_DEVICE_NAME_LEN) {
+			return -ERANGE;
+		}
+		memcpy(device_name, name_str, len);
+		device_name[len] = '\0';
+		name_len = len;
+	} else {
+		/* Hex format: convert hex string to bytes */
+		size_t hex_len = strlen(name_str);
+		if (hex_len == 0 || hex_len % 2 != 0) {
+			return -EINVAL;
+		}
+		if (hex_len / 2 > MAX_DEVICE_NAME_LEN) {
+			return -ERANGE;
+		}
+
+		/* Convert hex string to bytes */
+		for (size_t i = 0; i < hex_len; i += 2) {
+			char hex_byte[3] = {name_str[i], name_str[i + 1], '\0'};
+			char *endptr;
+			unsigned long value = strtoul(hex_byte, &endptr, 16);
+			if (endptr != hex_byte + 2 || value > 255) {
+				return -EINVAL;
+			}
+			device_name[name_len++] = (uint8_t)value;
+		}
+		device_name[name_len] = '\0';
+	}
+
+	/* Set the device name using Zephyr API */
+	int err = bt_set_name(device_name);
+	if (err != 0) {
+		return err;
+	}
+
+	return 0;
+#undef MAX_DEVICE_NAME_LEN
+#else
+	/* CONFIG_BT_DEVICE_NAME_DYNAMIC not enabled - device name cannot be changed at runtime */
+	ARG_UNUSED(name_str);
+	ARG_UNUSED(fmt_ascii);
+	return -ENOTSUP;
+#endif /* CONFIG_BT_DEVICE_NAME_DYNAMIC */
 }
 

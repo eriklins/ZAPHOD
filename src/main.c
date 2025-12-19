@@ -3613,6 +3613,99 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+GATTSDEVNAME (set BLE device name) */
+	if (strncmp(normalized, "AT+GATTSDEVNAME", 14) == 0) {
+		/* Find the parameter start in the original command */
+		const char *param_str = original_cmd;
+		/* Skip "AT" (case insensitive) */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+		/* Skip spaces after "AT" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+		/* Skip "+GATTSDEVNAME" (case insensitive) */
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "GATTSDEVNAME", 12) == 0) {
+				param_str += 12;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Skip any spaces after "AT+GATTSDEVNAME" */
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse name parameter (quoted string = ASCII, unquoted = hex) */
+		const char *name_start = param_str;
+		const char *name_end = param_str;
+		bool fmt_ascii = false;
+		
+		if (*name_start == '"') {
+			/* Quoted string (ASCII format) */
+			name_start++; /* Skip opening quote */
+			name_end = strchr(name_start, '"');
+			if (name_end == NULL) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+			fmt_ascii = true;
+		} else {
+			/* Hex string - find end (whitespace or end of string) */
+			while (*name_end != '\0' && !isspace((unsigned char)*name_end)) {
+				name_end++;
+			}
+			fmt_ascii = false;
+		}
+
+		/* Check for trailing content */
+		const char *trailing = name_end;
+		if (*name_end == '"') {
+			trailing++; /* Skip closing quote */
+		}
+		while (*trailing == ' ' || *trailing == '\t') {
+			trailing++;
+		}
+		if (*trailing != '\0') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		size_t name_len = name_end - name_start;
+		if (name_len == 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		/* Allocate buffer for name string */
+		char name_buf[256]; /* Sufficient for device name */
+		if (name_len >= sizeof(name_buf)) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+		memcpy(name_buf, name_start, name_len);
+		name_buf[name_len] = '\0';
+
+		/* Set device name */
+		int err = at_ble_set_device_name(name_buf, fmt_ascii);
+		if (err != 0) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		at_uart_send_line("OK");
+		return;
+	}
+
 	/* Check for AT+GATTSUPD (update GATT server characteristic value) */
 	if (strncmp(normalized, "AT+GATTSUPD", 11) == 0) {
 		/* Find the parameter start in the original command */
@@ -5918,6 +6011,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line_blocking("  AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>][,perm=<none|enc|auth>]", 2000);
 		at_uart_send_line_blocking("  AT+GATTSREG", 2000);
 		at_uart_send_line_blocking("  AT+GATTSUPD svc=<n>,char=<n>,data=<hex|\"ASCII\">", 2000);
+		at_uart_send_line_blocking("  AT+GATTSDEVNAME <name>|\"<name>\"", 2000);
 		at_uart_send_line_blocking("  AT+REQMTU id=<n>", 2000);
 		at_uart_send_line_blocking("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>", 2000);
 		at_uart_send_line_blocking("  AT+CONPARM id=<n>,<param>", 2000);
