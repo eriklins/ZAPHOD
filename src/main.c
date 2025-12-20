@@ -331,13 +331,16 @@ static void at_normalize_command(char *cmd, size_t cmd_len)
 
 static const char *const at_quotes[] = {
 	"ZAPHOD: Making radios do improbable things since 2025.", "If you can read this, your RF path probably works.",
-	"Somewhere, a PHY is negotiating in your favor.", "BLE: Because wires are for test jigs.", "Unexpected OK is the best kind of OK.",
-	"Behind every failed connection is a missing parameter.", "Every dBm counts. So do your coffee shots.", "PHY says yes, security says no.", "Advertise, connect, disconnect, repeat. It's not a bug, it's discovery.",
-	"Duty cycle low, expectations high.", "If it works over the air, you've already done the hard part.", "Latency is just your packets sightseeing."
+	"Somewhere, a PHY is negotiating in your favor.", "BLE: Because wires are for test jigs.", 
+	"Unexpected OK is the best kind of OK.", "Behind every failed connection is a missing parameter.",
+	"Every dBm counts. So do your coffee shots.", "PHY says yes, security says no.", 
+	"Advertise, connect, disconnect, repeat. It's not a bug, it's discovery.", "Latency is just your packets sightseeing.",
+	"Duty cycle low, expectations high.", "If it works over the air, you've already done the hard part."
+	
 };
 #define AT_QUOTE_COUNT (sizeof(at_quotes) / sizeof(at_quotes[0]))
 
-static const char *const at_coffee_mug[] = {
+static const char *const at_cfe_mug[] = {
 	"                       .", "                        `:.", "                          `:.", "                  .:'     ,::",
 	"                 .:'      ;:'", "                 ::      ;:'", "                  :    .:'", "                   `.  :.",
 	"          _________________________", "         : _ _ _ _ _ _ _ _ _ _ _ _ :", "     ,---:\".\".\".\".\".\".\".\".\".\".\".\".\":",
@@ -345,7 +348,7 @@ static const char *const at_coffee_mug[] = {
 	"        `-.__`.               ,'", "    ,--------`\"`-------------'--------.", "     `\"--.__                   __.--\"'",
 	"            `\"\"-------------\"\"'",
 };
-#define AT_COFFEE_MUG_LINES (sizeof(at_coffee_mug) / sizeof(at_coffee_mug[0]))
+#define AT_CFE_MUG_LINES (sizeof(at_cfe_mug) / sizeof(at_cfe_mug[0]))
 
 static void at_process_command(const char *cmd)
 {
@@ -790,8 +793,8 @@ static void at_process_command(const char *cmd)
 	if (strcmp(normalized, "AT+COFFEE") == 0) {
 		/* Use blocking version to ensure complete output at any baud rate */
 		/* Coffee mug lines are long (~50-60 bytes each), so use 2000ms timeout per line */
-		for (size_t i = 0; i < AT_COFFEE_MUG_LINES; i++) {
-			at_uart_send_line_blocking(at_coffee_mug[i], 2000);
+		for (size_t i = 0; i < AT_CFE_MUG_LINES; i++) {
+			at_uart_send_line_blocking(at_cfe_mug[i], 2000);
 		}
 		return;
 	}

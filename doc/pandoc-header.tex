@@ -1,0 +1,27 @@
+\usepackage{xcolor}
+\usepackage{fvextra}
+\usepackage[most]{tcolorbox}
+
+\definecolor{myblue}{RGB}{0,51,102}
+
+\tcbset{
+  mylisting/.style={
+    enhanced,
+    breakable,
+    colback=gray!10,
+    colframe=gray!50,
+    boxsep=2mm,
+    left=2mm,
+    right=2mm,
+    top=1mm,
+    bottom=1mm,
+    sharp corners,
+    fontupper=\small\ttfamily,
+    boxrule=0.2mm      % <-- thinner frame (default is 0.4mm)
+  }
+}
+
+\newtcolorbox[auto counter, number within=section]{mycode}[1][]{
+  mylisting,
+  title=#1
+}

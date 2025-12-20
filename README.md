@@ -2,13 +2,18 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.3.5, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.3.6, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+
+**Quick Start Guide**: See the [ZAPHOD Quick Start Guide](https://github.com/eriklins/ZAPHOD/blob/main/QSG.md) for a comprehensive introduction with command sequences for common use-cases.
 
 ## Table of Contents
 
 - [Overview](#overview)
 - [AT Commands](#at-commands)
   - [Basic Commands](#basic-commands)
+     - [Get System Information](#get-system-information)
+     - [Set Configration Parameters](#set-configration-parameters)
+        - [Configuration Parameters](#configuration-parameters)
   - [BLE Central Role Commands](#ble-central-role-commands)
      - [Scan Commands](#scan-commands)
      - [Connect Commands](#connect-commands)
@@ -25,16 +30,29 @@ Version: 0.3.5, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/ve
   - [NFC Tag Emulation Commands](#nfc-tag-emulation-commands)
   - [GPIO Runtime Commands (non-persistent)](#gpio-runtime-commands-non-persistent)
   - [Asynchronous Events](#asynchronous-events)
+     - [Connection Events](#connection-events)
+     - [GATT Client Events](#gatt-client-events)
+     - [GATT Server Events](#gatt-server-events)
+     - [Pairing/Bonding Events](#pairingbonding-events)
+     - [Virtual Serial Port (VSP) Events](#virtual-serial-port-vsp-events)
+     - [GPIO Pin Events](#gpio-pin-events)
+     - [NFC Events](#nfc-events)
 - [Command Format](#command-format)
 - [Usage Example](#usage-example)
 - [Hardware](#hardware)
   - [Tested Platforms and Boards](#tested-platforms-and-boards)
+     - [Ezurio BL54L15 DVK](#ezurio-bl54l15-dvk)
+     - [Ezurio BL652 DVK](#ezurio-bl652-dvk)
+     - [Ezurio BL653 DVK](#ezurio-bl653-dvk)
+     - [Ezurio BL654 DVK](#ezurio-bl654-dvk)
+     - [Ezurio BL654 USB Dongle](#ezurio-bl654-usb-dongle)
 - [Project Structure](#project-structure)
 - [Configuration](#configuration)
 - [Building and Flashing](#building-and-flashing)
   - [Prerequisites](#prerequisites)
   - [Build](#build)
   - [Flash](#flash)
+     - [BL654 USB Dongle - Special Flashing Instructions](#bl654-usb-dongle-special-flashing-instructions)
 - [Architecture](#architecture)
   - [Interrupt-Driven UART/USB CDC ACM Reception](#interrupt-driven-uartusb-cdc-acm-reception)
   - [Work Queue Processing](#work-queue-processing)
@@ -290,10 +308,12 @@ Set or query persistent configuration values (ATS).
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
   - `uart_flow` - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: `n`, values: `y|Y|n|N`). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. RTS is asserted (ready to receive) when the buffer has >20% space available, and deasserted (not ready) when the buffer has <20% space available. Requires RTS/CTS pins to be configured in the devicetree overlay.
 
-### BLE Central Role Commands
+## BLE Central Role Commands
+
 Commands for the central role, where ZAPHOD initiates discovery and connections to other peripherals.
 
-#### Scan Commands
+### Scan Commands
+
 Scanning listens for nearby advertisement packets to discover devices; filters let you restrict what is reported.
 
 - `AT+SCAN [t=<n>][,phy=1mphy|lecoded|both][,fmt=short|ext]` - Start BLE scanning for advertisements
@@ -324,7 +344,8 @@ Scanning listens for nearby advertisement packets to discover devices; filters l
 - `AT+SCANFILTERX` - Clear all scan filters (RSSI, MAC address, name, and duplicate setting)
   - Returns `OK` on success
 
-#### Connect Commands
+### Connect Commands
+
 Establish and tear down connections to discovered peripherals.
 
 - `AT+CONNECT mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral (multiple simultaneous connections supported up to `CONFIG_BT_MAX_CONN`)
@@ -343,7 +364,8 @@ Establish and tear down connections to discovered peripherals.
   - Returns `OK` if a disconnect was initiated, `ERROR` if the requested connection does not exist
   - On successful disconnect, sends `DISCONNECTED id=<slot>,reason=0x<reason>` asynchronously
 
-#### GATT Client Commands
+### GATT Client Commands
+
 Discover services/characteristics on peers and perform read/write/subscribe operations.
 
 - `AT+GATTQUERY id=<slot>` - Discover and print the peer's GATT table on the specified connection slot
@@ -411,7 +433,8 @@ Discover services/characteristics on peers and perform read/write/subscribe oper
   - Returns `OK` immediately if the unsubscribe request was queued
   - When the controller confirms removal, a `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` event is emitted
 
-#### Virtual Serial Port (VSP) Commands
+### Virtual Serial Port (VSP) Commands
+
 Control the UART-over-BLE virtual serial service behavior in central role.
 
 - `AT+VSPCON mac=<addr>[,phy=1mphy|lecoded][,type=0|1]` - Connect to a BLE peripheral and activate VSP (Virtual Serial Port) mode
@@ -447,10 +470,12 @@ Control the UART-over-BLE virtual serial service behavior in central role.
      - On disconnect or subscription removal, sends `VSP_MODE_INACTIVE id=<slot>,reason=<reason>` asynchronously
     - **UART Break Detection:** If a UART break condition is detected while VSP mode is active, the active VSP connection is automatically disconnected. This provides a way to exit VSP mode by sending a break signal on the UART line.
 
-### BLE Peripheral Role Commands
+## BLE Peripheral Role Commands
+
 Commands for acting as a peripheral: compose advertising data, host services, and manage server-side behavior.
 
-#### Advertising Commands
+### Advertising Commands
+
 Build, save, load, and start/stop legacy (1M) advertising with optional scan response data.
 
 **Note on Flags AD Element**: The underlying BLE stack does **not** automatically add the Flags AD element (0x01) to advertisement data. If you need the Flags element (recommended for connectable advertising types like `ADV_IND` and `ADV_DIRECT_IND`), you must explicitly add it using `AT+ADVADD`. The Flags element indicates device discoverability and capabilities. For example, `AT+ADVADD ad=0x01,data=06` adds flags indicating general discoverable mode with no BR/EDR support. This is especially important for compatibility with Android devices and other platforms that expect the Flags element in connectable advertisements.
@@ -573,7 +598,8 @@ Build, save, load, and start/stop legacy (1M) advertising with optional scan res
   - Example: `AT+ADVDEL rpt=adv` deletes only saved advertisement data
   - Example: `AT+ADVDEL rpt=scn` deletes only saved scan response data
 
-### Extended Advertising Commands
+## Extended Advertising Commands
+
 Dedicated commands for extended advertising sets (coded/1M) without scan response support.
 
 - `AT+EADVCLR` - Clear extended advertisement data
@@ -598,7 +624,8 @@ Dedicated commands for extended advertising sets (coded/1M) without scan respons
   - The actual PHY can also be queried using `AT+CONPARM id=<slot>,phy_tx` and `AT+CONPARM id=<slot>,phy_rx` after the update completes
   - Example: `AT+REQPHY id=0,phy=2mphy` requests 2M PHY update; if the peer supports 2M, you'll receive `PHY_CHANGED id=0,tx_phy=2,rx_phy=2`
 
-#### GATT Server Commands
+### GATT Server Commands
+
 Compose and register services/characteristics/descriptors hosted by ZAPHOD, and update values/CCCs.
 
 - `AT+GATTSADD type=<svc|char|desc>,[svc=<n>,[char=<m>]],uuid=<uuid>,len=<n>[,props=<rd|wrc|wrr|not|ind>][,perm=<none|enc|auth>]` - Add a service, characteristic, or descriptor to the GATT server composition
@@ -678,10 +705,12 @@ Compose and register services/characteristics/descriptors hosted by ZAPHOD, and 
   - Example: `AT+GATTSDEVNAME "MyDevice"` - Set device name to "MyDevice" (ASCII format)
   - Example: `AT+GATTSDEVNAME 5A6570687972` - Set device name to "Zephyr" (hex format)
 
-### BLE Central or Peripheral Role Commands
+## BLE Central or Peripheral Role Commands
+
 Role-agnostic BLE commands which can be used in both central and peripheral role.
 
-#### Connection Parameter Commands
+### Connection Parameter Commands
+
 Request updates to connection MTU/PHY and inspect current link parameters.
 
 - `AT+REQMTU id=<slot>` - Request MTU exchange for an active BLE connection
@@ -711,7 +740,8 @@ Request updates to connection MTU/PHY and inspect current link parameters.
   - Example: `AT+CONPARM id=0,slave_latency` returns the slave latency (e.g., `0`)
   - Example: `AT+CONPARM id=0,sup_timeout` returns the supervision timeout (e.g., `400` = 4000ms)
 
-#### Pairing Commands
+### Pairing Commands
+
 Initiate or respond to security pairing procedures.
 
 - `AT+PAIR id=<slot>[,level=2|3|4]` - Initiate BLE pairing
@@ -748,7 +778,8 @@ Initiate or respond to security pairing procedures.
     - Response: `OK,level=2,bonded=yes` (connection is at security level 2 and is bonded)
     - Response: `OK,level=0,bonded=no` (connection is unencrypted and not bonded)
 
-#### Bonding Commands
+### Bonding Commands
+
 Manage bonded devices (list, check, and remove bonds).
 
 - `AT+BONDTEST mac=<addr>` - Test if bonding information exists for a given MAC address
@@ -779,7 +810,7 @@ Manage bonded devices (list, check, and remove bonds).
 
 **Bond Database Management:** When the bond database reaches its maximum capacity (`CONFIG_BT_MAX_PAIRED`), the system automatically overwrites the oldest bond to make room for new pairings. This ensures that new devices can always pair without manual intervention. To preserve specific bonds, use `AT+BONDDEL` to remove unwanted bonds before the database fills up, or increase `CONFIG_BT_MAX_PAIRED` if more capacity is needed.
 
-### NFC Tag Emulation Commands
+## NFC Tag Emulation Commands
 Configure and control a simple NFC Type 2 Tag that exposes a single NDEF Text record.
 
 These commands are only available on builds with `CONFIG_ZAPHOD_NFC_T2T=y` and `CONFIG_NFC_T2T_NRFXLIB=y`, on boards that have an NFCT peripheral enabled (e.g., **BL54L15 DVK**, **BL653 DVK**, **BL654 DVK** in this project).
@@ -819,7 +850,8 @@ These commands are only available on builds with `CONFIG_ZAPHOD_NFC_T2T=y` and `
   - Stop NFC Type 2 Tag emulation.
   - Does not clear the registered payload; you can call `AT+NFCSTART` again without re-running `AT+NFCREG` as long as the records have not been cleared.
 
-### GPIO Runtime Commands (non-persistent)
+## GPIO Runtime Commands (non-persistent)
+
 Configure and query GPIOs at runtime without touching persistent ATS settings.
 
 - `AT+GPIOCFG <ctrl>.<pin>=din|dout|ain|pwm[,pull=up|down|none][,int=hi|lo|both|off][,freq=<hz>]`
@@ -837,10 +869,12 @@ Notes:
 - **BL653 DVK**: gpio0/gpio1
 - **BL654 DVK**: gpio0/gpio1
 
-### Asynchronous Events
+## Asynchronous Events
+
 Unsolicited notifications emitted by the firmware to report link, GATT, VSP, and other status changes.
 
-#### Connection Events
+### Connection Events
+
 Events about connection lifecycle, updates, and disconnect reasons.
 
 - `CONNECTED id=<slot>,mac=<addr>` - Sent when a connection attempt succeeds
@@ -854,7 +888,8 @@ Events about connection lifecycle, updates, and disconnect reasons.
 - `Could not initiate connection to <addr> (id=<slot> err=<errorcode>)` - Sent when `bt_conn_le_create()` fails immediately
 - `Could not connect to <addr> (id=<slot> err=<errorcode>)` - Sent when the controller reports a failed connection attempt
 
-#### GATT Client Events
+### GATT Client Events
+
 Notifications about remote GATT changes relevant to our client role (discoveries, reads, writes, subscriptions).
 
 - `GATT id=<slot>,status=OK,services=<count>,chars=<count>,descs=<count>` (plus the printed GATT table hierarchy and an `ENDGATT` marker) - Sent when `AT+GATTQUERY` completes successfully
@@ -868,7 +903,8 @@ Notifications about remote GATT changes relevant to our client role (discoveries
 - `GATTN id=<slot>,svc=<n>,char=<n>,type=<mode>,data=<hex|"ascii">` - Sent when a subscribed characteristic produces a notification or indication (format depends on `fmt` when subscribing)
 - `GATTN id=<slot>,svc=<n>,char=<n>,status=UNSUB` - Sent when a subscription is removed (either locally or by the peer)
 
-#### GATT Server Events
+### GATT Server Events
+
 Notifications when peers interact with our hosted attributes (reads/writes/CCCs).
 
 - `GATTSWR id=<slot>,svc=<n>,char=<n>[,desc=<n>],wr=<wrc|wrr>,data=<hex>` - Sent when a GATT client writes to a characteristic or descriptor on the GATT server
@@ -899,7 +935,8 @@ Notifications when peers interact with our hosted attributes (reads/writes/CCCs)
   - Example: `GATTSN id=0,svc=0,char=0,action=sub,type=not` - Client subscribed to notifications for characteristic 0 in service 0
   - Example: `GATTSN id=0,svc=0,char=0,action=unsub,type=ind` - Client unsubscribed from indications for characteristic 0 in service 0
 
-#### Pairing/Bonding Events
+### Pairing/Bonding Events
+
 Status of pairing security procedures and bond storage actions.
 
 - `PAIRING_SECURITY_CHANGED id=<slot>,mac=<addr>,level=<n>` - Sent when security level changes successfully during pairing
@@ -913,7 +950,8 @@ Status of pairing security procedures and bond storage actions.
 - `PAIRING_COMPLETE id=<slot>,mac=<addr>,bonded=yes|no` - Sent when pairing completes successfully
 - `PAIRING_FAILED id=<slot>,mac=<addr>,reason=<code>` - Sent when pairing fails
 
-#### Virtual Serial Port (VSP) Events
+### Virtual Serial Port (VSP) Events
+
 Indications of VSP mode changes and data-path activity.
 
 - `VSP_MODE_ACTIVE id=<slot>` - Sent when VSP mode is successfully activated after `AT+VSPCON`
@@ -925,12 +963,14 @@ Indications of VSP mode changes and data-path activity.
 - `VSP_AUTOCONNECT_FOUND` - Sent when the target MAC address is found during autoconnect scanning (before connection is initiated)
 - `VSP_AUTOCONNECT_TIMEOUT` - Sent when autoconnect timeout expires without finding the target MAC address
 
-#### GPIO Pin Events
+### GPIO Pin Events
+
 Interrupts based on GPIO pin change.
 
 - `GPIOINT <ctrl>.<pin>=hi|lo` - GPIO input interrupt event triggered on configured edge(s)
 
-#### NFC Events
+### NFC Events
+
 NFC tag field and read activity when NFC Type 2 Tag emulation is enabled.
 
 - `NFC FIELD_ON` - NFC polling device field detected and the tag has been selected
@@ -940,7 +980,8 @@ NFC tag field and read activity when NFC Type 2 Tag emulation is enabled.
 
 These events are only emitted when the `nfc_event` setting is enabled (`ATS nfc_event=y`); by default they are suppressed.
 
-### Command Format
+## Command Format
+
 Syntax rules and conventions for composing AT commands and parsing responses.
 
 - Commands are terminated with `\r` (<CR> or carriage return)
@@ -1153,9 +1194,11 @@ Note: Commands can be entered with or without spaces after "AT":
 ## Hardware
 
 ### Tested Platforms and Boards
+
 Boards on which ZAPHOD has been built and exercised.
 
 #### Ezurio BL54L15 DVK
+
 Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
 
 - **Board**: Ezurio BL54L15 DVK (bl54l15_dvk)
@@ -1168,8 +1211,10 @@ Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
   - **CTS**: P0.03 (pin 36)
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
+- **Limits**: 12 conn, 16 svc, 48 chars, 48 descs, 8 subs
 
 #### Ezurio BL652 DVK
+
 Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
 
 - **Board**: Ezurio BL652 DVK (bl652_dvk)
@@ -1182,9 +1227,11 @@ Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
   - **CTS**: P0.07
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
+- **Limits**: 1 conn, 3 svc, 8 chars, 8 descs, 2 subs
 - **Note**: Very low-RAM board (64 KB) with minimal configuration (1 connection, very conservative GATT cache). Coded PHY and 2M PHY are not supported by nRF52832 and are disabled.
 
 #### Ezurio BL653 DVK
+
 Nordic nRF52833-based DVK; supports coded/2M PHY.
 
 - **Board**: Ezurio BL653 DVK (bl653_dvk)
@@ -1197,9 +1244,11 @@ Nordic nRF52833-based DVK; supports coded/2M PHY.
   - **CTS**: P0.07
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
-- **Note**: Low-RAM board with reduced configuration (2 connections, smaller GATT cache)
+- **Limits**: 6 conn, 8 svc, 16 chars, 16 descs, 4 subs
+- **Note**: Low-RAM board with reduced configuration (6 connections, smaller GATT cache)
 
 #### Ezurio BL654 DVK
+
 Nordic nRF52840-based DVK; supports coded/2M PHY with more resources.
 
 - **Board**: Ezurio BL654 DVK (bl654_dvk)
@@ -1212,8 +1261,10 @@ Nordic nRF52840-based DVK; supports coded/2M PHY with more resources.
   - **CTS**: P0.07
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
+- **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
 
 #### Ezurio BL654 USB Dongle
+
 Nordic nRF52840-based USB dongle; supports coded/2M PHY with USB CDC ACM interface.
 
 - **Board**: Ezurio BL654 USB (bl654_usb)
@@ -1224,6 +1275,7 @@ Nordic nRF52840-based USB dongle; supports coded/2M PHY with USB CDC ACM interfa
   - Enumerates as USB CDC ACM device
   - VID: 0x2fe3 (Ezurio), PID: 0x0100
   - Product: "ZAPHOD USB CDC ACM"
+- **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
 - **Note**: This board uses USB CDC ACM for the AT command interface instead of hardware UART. The USB device enumerates automatically when connected to a host, and DCD/DSR signals are automatically managed.
 
 ## Project Structure
@@ -1250,7 +1302,7 @@ ZAPHOD/
 └── README.md           # This file
 ```
 
-## Configuration
+# Configuration
 
 Key Kconfig options in `prj.conf`:
 
@@ -1274,6 +1326,7 @@ Key Kconfig options in `prj.conf`:
 ## Building and Flashing
 
 ### Prerequisites
+
 Tools and environment needed before building/flashing ZAPHOD.
 
 - Zephyr RTOS development environment
@@ -1281,6 +1334,7 @@ Tools and environment needed before building/flashing ZAPHOD.
 - Python virtual environment (if using venv)
 
 ### Build
+
 Commands and options to configure and compile the firmware for supported boards.
 
 For NFC-enabled builds (e.g. BL54L15 DVK, BL653 DVK, BL654 DVK), you must point Zephyr to Nordic's nrfxlib NFC module before building:
@@ -1326,6 +1380,7 @@ west build -p always -b bl654_usb myprojects/ZAPHOD
 ```
 
 ### Flash
+
 How to program the built image onto target hardware.
 
 For most boards (BL54L15 DVK, BL652 DVK, BL653 DVK, BL654 DVK):
@@ -1334,6 +1389,7 @@ west flash
 ```
 
 #### BL654 USB Dongle - Special Flashing Instructions
+
 The BL654 USB dongle does not have a built-in SWD debugger and uses a preloaded bootloader instead. Flashing requires `nrfutil` commands rather than `west flash`.
 
 **Prerequisites:**
@@ -1375,6 +1431,7 @@ For more detailed information, see the [Zephyr BL654 USB board documentation](ht
 ## Architecture
 
 ### Interrupt-Driven UART/USB CDC ACM Reception
+
 Notes on UART/USB CDC ACM RX design to keep AT parsing responsive under load.
 
 - **Hardware UART** (default for most boards): UART interrupts receive incoming bytes
@@ -1384,6 +1441,7 @@ Notes on UART/USB CDC ACM RX design to keep AT parsing responsive under load.
 - The interface type (UART vs USB CDC ACM) is automatically detected at compile time based on the board configuration
 
 ### Work Queue Processing
+
 Background work offloaded from ISRs to maintain responsiveness.
 
 - Line processing runs in thread context (not ISR)
@@ -1392,6 +1450,7 @@ Background work offloaded from ISRs to maintain responsiveness.
 - Commands are processed asynchronously
 
 ### Callback-Based API
+
 Key callbacks and flow used by the application to handle BLE and UART events.
 
 - Commands trigger registered callbacks immediately
@@ -1401,4 +1460,3 @@ Key callbacks and flow used by the application to handle BLE and UART events.
 ## License
 
 SPDX-License-Identifier: Apache-2.0
-

@@ -2,9 +2,16 @@
 
 # Build script for ZAPHOD - builds for all supported boards and copies hex files
 # Can be run from either the zephyrproject root or the ZAPHOD project folder
-# Usage: ./build_all.sh (from project folder) or ./myprojects/ZAPHOD/build_all.sh (from zephyr root)
+# Usage: ./build_all.sh [--pdf-only] (from project folder) or ./myprojects/ZAPHOD/build_all.sh [--pdf-only] (from zephyr root)
+#   --pdf-only: Skip building hex files and only generate PDF from README.md
 
 set -e  # Exit on error
+
+# Parse command line arguments
+PDF_ONLY=false
+if [ "$1" = "--pdf-only" ] || [ "$1" = "-p" ]; then
+    PDF_ONLY=true
+fi
 
 # Get the directory where this script is located
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,6 +69,7 @@ cd "$ZEPHYR_ROOT"
 HEX_SOURCE="build/zephyr/zephyr.hex"
 PROJECT_ROOT="$ZEPHYR_ROOT/$PROJECT_DIR"
 README_FILE="${PROJECT_ROOT}/README.md"
+QSG_FILE="${PROJECT_ROOT}/doc/QSG.md"
 
 # Configure Nordic nrfxlib NFC module path for NFC-enabled builds.
 # This is safe for all boards: on builds that do not enable NFC
@@ -83,6 +91,18 @@ if [ -f "$README_FILE" ]; then
         sed -i -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$README_FILE"
     fi
     echo "Updated README.md version to ${VERSION}"
+fi
+
+# Update QSG.md version if it exists
+if [ -f "$QSG_FILE" ]; then
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        # macOS - use -E for extended regex
+        sed -i '' -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$QSG_FILE"
+    else
+        # Linux
+        sed -i -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$QSG_FILE"
+    fi
+    echo "Updated QSG.md version to ${VERSION}"
     echo ""
 fi
 
@@ -115,32 +135,101 @@ fi
 
 echo "Zephyr root: $ZEPHYR_ROOT"
 echo "Project dir: $PROJECT_DIR"
-echo "Building ZAPHOD v${VERSION} for all boards..."
-echo ""
 
-# Build each board
-for board in "${BOARDS[@]}"; do
-    board_name=$(get_board_name "$board")
-    echo "Building for $board_name..."
+if [ "$PDF_ONLY" = true ]; then
+    echo "PDF-only mode: Skipping hex file builds"
+    echo ""
+else
+    echo "Building ZAPHOD v${VERSION} for all boards..."
+    echo ""
     
-    # Clean and build (we're already in zephyr root)
-    west build -p always -b "$board" "$PROJECT_DIR"
+    # Build each board
+    for board in "${BOARDS[@]}"; do
+        board_name=$(get_board_name "$board")
+        echo "Building for $board_name..."
+        
+        # Clean and build (we're already in zephyr root)
+        west build -p always -b "$board" "$PROJECT_DIR"
+        
+        # Check if hex file exists
+        if [ ! -f "$HEX_SOURCE" ]; then
+            echo "Warning: Hex file not found at $HEX_SOURCE for $board_name"
+            continue
+        fi
+        
+        # Create destination filename in project root
+        dest_file="${PROJECT_ROOT}/zaphod_v${VERSION}_${board_name}.hex"
+        
+        # Copy hex file to project root
+        cp "$HEX_SOURCE" "$dest_file"
+        echo "  -> Copied to $dest_file"
+        echo ""
+    done
     
-    # Check if hex file exists
-    if [ ! -f "$HEX_SOURCE" ]; then
-        echo "Warning: Hex file not found at $HEX_SOURCE for $board_name"
-        continue
+    echo "Build complete! Hex files are in $PROJECT_ROOT/"
+    ls -lh "${PROJECT_ROOT}"/zaphod_v*.hex 2>/dev/null || echo "No hex files found."
+    echo ""
+fi
+
+# Generate PDFs from README.md and QSG.md if pandoc is available
+if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
+    LUA_FILTER="${PROJECT_ROOT}/doc/color-inline-code.lua"
+    HEADER_FILE="${PROJECT_ROOT}/doc/pandoc-header.tex"
+    QSG_MD_FILE="${PROJECT_ROOT}/doc/QSG.md"
+    
+    cd "$PROJECT_ROOT"
+    
+    # Generate Reference Manual PDF from README.md
+    if [ -f "$README_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
+        echo "Generating PDF reference manual..."
+        pandoc README.md -o "ZAPHOD_Ref_Manual_v${VERSION}.pdf" \
+            --pdf-engine=xelatex \
+            --lua-filter=doc/color-inline-code.lua \
+            -H doc/pandoc-header.tex \
+            -V mainfont="Helvetica Neue" \
+            -V monofont="Menlo" \
+            -V geometry:top=0.8in \
+            -V geometry:bottom=0.5in \
+            -V geometry:left=0.6in \
+            -V geometry:right=0.5in \
+            -V parskip=full \
+            -V linestretch=1.2
+        
+        if [ -f "ZAPHOD_Ref_Manual_v${VERSION}.pdf" ]; then
+            echo "  -> Generated ZAPHOD_Ref_Manual_v${VERSION}.pdf"
+        else
+            echo "Warning: Reference manual PDF generation may have failed"
+        fi
+    else
+        echo "Warning: Reference manual PDF generation skipped (missing required files)"
     fi
     
-    # Create destination filename in project root
-    dest_file="${PROJECT_ROOT}/zaphod_v${VERSION}_${board_name}.hex"
-    
-    # Copy hex file to project root
-    cp "$HEX_SOURCE" "$dest_file"
-    echo "  -> Copied to $dest_file"
+    # Generate Quick Start Guide PDF from doc/QSG.md
+    if [ -f "$QSG_MD_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
+        echo "Generating PDF quick start guide..."
+        pandoc doc/QSG.md -o "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" \
+            --pdf-engine=xelatex \
+            --lua-filter=doc/color-inline-code.lua \
+            -H doc/pandoc-header.tex \
+            -V mainfont="Helvetica Neue" \
+            -V monofont="Menlo" \
+            -V geometry:top=0.8in \
+            -V geometry:bottom=0.5in \
+            -V geometry:left=0.6in \
+            -V geometry:right=0.5in \
+            -V parskip=full \
+            -V linestretch=1.2
+        
+        if [ -f "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
+            echo "  -> Generated ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf"
+        else
+            echo "Warning: Quick start guide PDF generation may have failed"
+        fi
+    else
+        echo "Warning: Quick start guide PDF generation skipped (missing required files)"
+    fi
     echo ""
-done
-
-echo "Build complete! Hex files are in $PROJECT_ROOT/"
-ls -lh "${PROJECT_ROOT}"/zaphod_v*.hex 2>/dev/null || echo "No hex files found."
+else
+    echo "Note: PDF generation skipped (pandoc or xelatex not available)"
+fi
 
