@@ -455,6 +455,7 @@ struct vsp_discon_gpio_config {
 	uint32_t pull_flags; /* GPIO_PULL_UP, GPIO_PULL_DOWN, or 0 for none */
 	struct gpio_callback callback;
 	struct k_work work;
+	bool autoconnect_was_disabled; /* Track if autoconnect was disabled by GPIO */
 };
 
 static struct vsp_discon_gpio_config vsp_discon_cfg = {
@@ -464,6 +465,7 @@ static struct vsp_discon_gpio_config vsp_discon_cfg = {
 	.pin = 0,
 	.trigger_high = true,
 	.pull_flags = 0,
+	.autoconnect_was_disabled = false,
 };
 
 /* Count of active connections (for GPIO indicator) */
@@ -809,6 +811,9 @@ static void process_scan_result_work(struct k_work *work)
 	at_uart_send_line(output);
 }
 
+/* Forward declaration */
+static bool at_ble_is_vsp_discon_gpio_active(void);
+
 /* BLE scan callback - defer processing to work queue (rich metadata) */
 static void scan_recv_cb(const struct bt_le_scan_recv_info *info,
 			 struct net_buf_simple *buf)
@@ -830,6 +835,13 @@ static void scan_recv_cb(const struct bt_le_scan_recv_info *info,
 		/* Check if MAC and address type match */
 		if (memcmp(info->addr->a.val, vsp_autoconnect.target_mac, 6) == 0 &&
 		    info->addr->type == vsp_autoconnect.addr_type) {
+			/* Match found! Check if VSP disconnect GPIO is active - if so, inhibit connection */
+			if (at_ble_is_vsp_discon_gpio_active()) {
+				/* GPIO is at active level - don't connect, but continue scanning */
+				/* Don't send VSP_AUTOCONNECT_FOUND event since we're not connecting */
+				return; /* Don't process as normal scan result */
+			}
+
 			/* Match found! Stop scanning and connect */
 			vsp_autoconnect.scanning = false;
 			k_work_cancel_delayable(&vsp_autoconnect.timeout_work);
@@ -1378,13 +1390,56 @@ static void vsp_discon_gpio_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
-	/* Only disconnect if VSP mode is active */
-	if (!at_ble_is_vsp_mode_active()) {
-		return;
+	/* Check current GPIO state to determine which edge occurred */
+	bool gpio_active = at_ble_is_vsp_discon_gpio_active();
+
+	if (gpio_active) {
+		/* Active edge: GPIO went to active level */
+		/* Disconnect VSP if active */
+		if (at_ble_is_vsp_mode_active()) {
+			at_ble_disconnect_vsp();
+		}
+
+		/* Disable autoconnect if it's enabled */
+		if (at_ble_is_vsp_autoconnect_enabled()) {
+			/* Stop scanning if active */
+			if (vsp_autoconnect.scanning && scanning_active) {
+				at_ble_scan_stop();
+			}
+			/* Disable autoconnect but remember it was enabled */
+			vsp_autoconnect.active = false;
+			vsp_autoconnect.scanning = false;
+			vsp_discon_cfg.autoconnect_was_disabled = true;
+		}
+	} else {
+		/* Inactive edge: GPIO went to inactive level */
+		/* Re-enable autoconnect if it was disabled by GPIO */
+		if (vsp_discon_cfg.autoconnect_was_disabled) {
+			vsp_discon_cfg.autoconnect_was_disabled = false;
+			/* Re-apply autoconnect setting to restart it */
+			at_ble_apply_vsp_autoconnect();
+		}
+	}
+}
+
+/* Check if VSP disconnect GPIO is at its active level */
+static bool at_ble_is_vsp_discon_gpio_active(void)
+{
+	/* If GPIO is not configured, it's not active */
+	if (!vsp_discon_cfg.enabled || vsp_discon_cfg.gpio_dev == NULL) {
+		return false;
 	}
 
-	/* Disconnect VSP connection */
-	at_ble_disconnect_vsp();
+	/* Read GPIO pin value */
+	int val = gpio_pin_get(vsp_discon_cfg.gpio_dev, vsp_discon_cfg.pin);
+	if (val < 0) {
+		/* Error reading GPIO - assume not active */
+		return false;
+	}
+
+	/* Check if GPIO is at its active level */
+	bool pin_high = (val != 0);
+	return (pin_high == vsp_discon_cfg.trigger_high);
 }
 
 /* VSP disconnect GPIO interrupt callback */
@@ -1394,6 +1449,7 @@ static void vsp_discon_gpio_callback(const struct device *dev, struct gpio_callb
 	ARG_UNUSED(pins);
 
 	/* Submit work to handle in work queue context */
+	/* The work handler will check GPIO state to determine active/inactive edge */
 	k_work_submit(&vsp_discon_cfg.work);
 }
 
@@ -1412,6 +1468,7 @@ void at_ble_apply_vsp_discon_setting(void)
 		gpio_remove_callback(vsp_discon_cfg.gpio_dev, &vsp_discon_cfg.callback);
 		vsp_discon_cfg.enabled = false;
 		vsp_discon_cfg.gpio_dev = NULL;
+		vsp_discon_cfg.autoconnect_was_disabled = false;
 	}
 
 	/* Default: disabled */
@@ -1534,8 +1591,9 @@ void at_ble_apply_vsp_discon_setting(void)
 		return;
 	}
 
-	/* Configure interrupt for edge detection */
-	uint32_t int_flags = trigger_high ? GPIO_INT_EDGE_RISING : GPIO_INT_EDGE_FALLING;
+	/* Configure interrupt for both edge detection */
+	/* This allows us to detect both active (disconnect/disable) and inactive (re-enable) transitions */
+	uint32_t int_flags = GPIO_INT_EDGE_BOTH;
 	err = gpio_pin_interrupt_configure(gpio_dev, (uint8_t)pin_num, int_flags);
 	if (err != 0) {
 		gpio_remove_callback(gpio_dev, &vsp_discon_cfg.callback);
@@ -1550,6 +1608,21 @@ void at_ble_apply_vsp_discon_setting(void)
 	vsp_discon_cfg.pin = (uint8_t)pin_num;
 	vsp_discon_cfg.trigger_high = trigger_high;
 	vsp_discon_cfg.pull_flags = pull_flags;
+	vsp_discon_cfg.autoconnect_was_disabled = false;
+
+	/* Check initial GPIO state and handle if already active */
+	/* This handles the case where GPIO is already at active level on startup */
+	if (at_ble_is_vsp_discon_gpio_active()) {
+		/* GPIO is already active - disable autoconnect if enabled */
+		if (at_ble_is_vsp_autoconnect_enabled()) {
+			if (vsp_autoconnect.scanning && scanning_active) {
+				at_ble_scan_stop();
+			}
+			vsp_autoconnect.active = false;
+			vsp_autoconnect.scanning = false;
+			vsp_discon_cfg.autoconnect_was_disabled = true;
+		}
+	}
 }
 
 /* Trigger GPIO overflow indicator (called from UART ISR via work queue) */
@@ -1771,6 +1844,14 @@ static void vsp_autoconnect_start_handler(struct k_work *work)
 		return;
 	}
 
+	/* Check if VSP disconnect GPIO is active - if so, inhibit autoconnect */
+	if (at_ble_is_vsp_discon_gpio_active()) {
+		/* GPIO is at active level - don't start autoconnect */
+		/* Mark that autoconnect was disabled by GPIO */
+		vsp_discon_cfg.autoconnect_was_disabled = true;
+		return;
+	}
+
 	/* Stop any existing scan */
 	if (scanning_active) {
 		at_ble_scan_stop();
@@ -1855,6 +1936,16 @@ void at_ble_apply_vsp_autoconnect(void)
 		printk("Invalid vsp_autoconnect format, disabling autoconnect\n");
 		vsp_autoconnect.active = false;
 		vsp_autoconnect.scanning = false;
+		return;
+	}
+
+	/* Check if VSP disconnect GPIO is active - if so, inhibit autoconnect */
+	if (at_ble_is_vsp_discon_gpio_active()) {
+		/* GPIO is at active level - don't enable autoconnect */
+		vsp_autoconnect.active = false;
+		vsp_autoconnect.scanning = false;
+		memset(vsp_autoconnect.target_mac, 0, sizeof(vsp_autoconnect.target_mac));
+		vsp_discon_cfg.autoconnect_was_disabled = true;
 		return;
 	}
 
@@ -4818,9 +4909,14 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		char vsp_autoconnect_str[64];
 		int ret = at_settings_get_string("vsp_autoconnect", vsp_autoconnect_str, sizeof(vsp_autoconnect_str));
 		if (ret >= 0 && strcasecmp(vsp_autoconnect_str, "n") != 0) {
-			/* Autoconnect is still configured - re-apply it to restart scanning */
-			/* This will restore the autoconnect state and schedule scanning to start after a delay */
-			at_ble_apply_vsp_autoconnect();
+			/* Check if VSP disconnect GPIO is active - if so, inhibit autoconnect */
+			/* Note: If GPIO was active and disabled autoconnect, the GPIO interrupt handler
+			 * will re-enable it when GPIO goes inactive */
+			if (!at_ble_is_vsp_discon_gpio_active() && !vsp_discon_cfg.autoconnect_was_disabled) {
+				/* Autoconnect is still configured, GPIO is not active, and wasn't disabled by GPIO */
+				/* Re-apply it to restart scanning */
+				at_ble_apply_vsp_autoconnect();
+			}
 		}
 	}
 }

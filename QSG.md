@@ -39,6 +39,12 @@ Each section includes example command sequences with expected outputs to help yo
     - [Reading a Characteristic](#reading-a-characteristic)
     - [Writing a Characteristic](#writing-a-characteristic)
     - [Subscribing Notifications of a Characteristic](#subscribing-notifications-of-a-characteristic)
+- [Virtual Serial Port](#virtual-serial-port)
+  - [Set Up the Peripheral for VSP Mode](#set-up-the-peripheral-for-vsp-mode)
+  - [Checking the VSP GATT Table](#checking-the-vsp-gatt-table)
+  - [Establishing a VSP Mode Connection](#establishing-a-vsp-mode-connection)
+  - [VSP Mode Autoconnect](#vsp-mode-autoconnect)
+  - [Disconnecting a VSP Mode Connection](#disconnecting-a-vsp-mode-connection)
 
 ## BLE Advertising
 Let's compose a BLE advert and scan report with various AD elements with ZAPHOD AT commands.
@@ -521,9 +527,6 @@ Hello from central to peripheral.
 Hello from peripheral to central.
 ```
 
-### Disconnecting a VSP Mode Connection
-Since AT command processing is disabled during the transparent VSP connection it is not possible to issue like `AT+CONNECTX` to disconnect. The only way to disconnect is either by resetting one of the devices or by asserting a UART break condition on either devices.
-
 ### VSP Mode Autoconnect
 To simplify using ZAPHOD as a UART cable replacement for retro-fitting applications, it is possible to enable a VSP autoconnect mode by setting `ATS vsp_autoconnect` with a target MAC address and optional timeout. When this config key is set on the central, it will automatically scan for the MAC address and when found it tries to establish a VSP connection in the same way as `AT+VSPCON` does. It does this automatically after power up, reset or after a disconnect of an existing VSP connection, hence trying to keep a transparent VSP connection alive as best as possible.
 
@@ -544,6 +547,18 @@ CONNECTED id=0,mac=EDFF171014B4
 VSP_MODE_ACTIVE id=0
 ```
 
+**Note:** With `ATS vsp_autoconnect` being active the commands `AT+CONNECT` and `AT+VSPCON` get rejected since they could conflict with an automatically established VSP connection.
 
+### Disconnecting a VSP Mode Connection
+Since AT command processing is disabled during the transparent VSP connection it is not possible to issue like `AT+CONNECTX` to disconnect. There exist two ways to drop an active VSP connection:
 
+- Asserting a UART break condition on either devices will drop the VSP connection and activate AT command processing.
+- You can configure a GPIO pin and and logic level which will drop the VSP connection and activate AT command provessing. The below configures pin 1.13 for low level and enables an internal pull-up resistor. This could be used with a push-button to GND as available on many wireless module development kits.
 
+```
+ATS vsp_discon=1.13|lo,pull=up
+```
+
+**Note:** If `ATS vsp_discon` is configured and the GPIO is at its active level, autoconnect is inhibited (disabled and scanning stops). When the GPIO returns to inactive level, autoconnect is automatically re-enabled if it was configured.
+
+Okay, there is a third way to drop a VSP connection: Assert reset on either device.
