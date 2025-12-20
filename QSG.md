@@ -45,7 +45,13 @@ Each section includes example command sequences with expected outputs to help yo
   - [Establishing a VSP Mode Connection](#establishing-a-vsp-mode-connection)
   - [VSP Mode Autoconnect](#vsp-mode-autoconnect)
   - [Disconnecting a VSP Mode Connection](#disconnecting-a-vsp-mode-connection)
-
+- [BLE Pairing](#ble-pairing)
+  - [Basic Information](#basic-information)
+  - [Preparing for Pairing](#preparing-for-pairing)
+  - ["justworks" Pairing](#justworks-pairing)
+  - [Pairing with Passkey](#pairing-with-passkey)
+  - [Using a Static Passkey](#using-a-static-passkey)
+  
 ## BLE Advertising
 Let's compose a BLE advert and scan report with various AD elements with ZAPHOD AT commands.
 
@@ -562,3 +568,236 @@ ATS vsp_discon=1.13|lo,pull=up
 **Note:** If `ATS vsp_discon` is configured and the GPIO is at its active level, autoconnect is inhibited (disabled and scanning stops). When the GPIO returns to inactive level, autoconnect is automatically re-enabled if it was configured.
 
 Okay, there is a third way to drop a VSP connection: Assert reset on either device.
+
+## BLE Pairing
+
+### Basic Information
+
+BLE pairing allows two devices to establish a secure connection with encryption and optional authentication. The pairing method used depends on the I/O capabilities (`ATS iocap` setting) configured on both the central and peripheral devices.
+
+#### I/O Capability Combinations
+
+The Bluetooth stack automatically selects the best pairing method based on the I/O capabilities of both devices. Here's a summary of which combinations work well:
+
+##### Recommended Combinations
+
+| Central iocap | Peripheral iocap | Pairing Method | Events |
+|---------------|------------------|----------------|--------|
+| `justworks` | `justworks` | Just Works | `PAIRING_CONFIRM` on both |
+| `passkey_display` | `passkey_entry` | Passkey Entry | Central: `PAIRING_PASSKEY_DISPLAY`<br>Peripheral: `PAIRING_PASSKEY_ENTRY` |
+| `passkey_entry` | `passkey_display` | Passkey Entry | Central: `PAIRING_PASSKEY_ENTRY`<br>Peripheral: `PAIRING_PASSKEY_DISPLAY` |
+| `passkey_compare` | `passkey_compare` | Passkey Confirm (Numeric Comparison) | `PAIRING_PASSKEY_CONFIRM` on both |
+| `out-of-band` | `out-of-band` | Out-of-Band | `PAIRING_OOB_REQUEST` on both |
+
+##### Works but Falls Back to Just Works
+
+| Central iocap | Peripheral iocap | Result | Note |
+|---------------|------------------|--------|------|
+| `passkey_display` | `passkey_display` | Just Works | Neither can enter → fallback |
+| `passkey_entry` | `passkey_entry` | Just Works | Neither can display → fallback |
+
+##### Flexible Combinations (Multiple Methods)
+
+| Central iocap | Peripheral iocap | Possible Methods | Recommendation |
+|---------------|------------------|------------------|----------------|
+| `justworks\|passkey_display` | `justworks\|passkey_entry` | Just Works or Passkey Entry | Stack chooses best method |
+| `justworks\|passkey_compare` | `justworks\|passkey_compare` | Just Works or Passkey Confirm | Stack chooses best method |
+| `passkey_display\|passkey_compare` | `passkey_entry` | Passkey Entry or Passkey Confirm | Stack chooses based on security level |
+
+#### Best Practices
+
+1. **Always include `justworks` as a fallback:**
+   ```
+   ATS iocap=justworks|passkey_display
+   ```
+   This ensures pairing works even if the peer only supports Just Works. However, if security level will be 3/4, it might fail.
+
+2. **For MITM protection (L3/L4 security):**
+   - Use `passkey_entry` + `passkey_display` (one enters, one displays)
+   - Or `passkey_compare` on both (numeric comparison)
+
+3. **For maximum compatibility:**
+   ```
+   ATS iocap=justworks|passkey_entry|passkey_display|passkey_compare
+   ```
+   Supports all methods; the stack will choose the best one.
+
+4. **For simple devices (no display/keyboard):**
+   ```
+   ATS iocap=justworks
+   ```
+   Works with any peer.
+
+#### Security Levels
+
+- **L2 (encryption only):** Requires `justworks`
+- **L3/L4 (MITM protection):** Requires `passkey_entry`, `passkey_display`, `passkey_compare`, or `out-of-band`
+
+#### Summary
+
+- **Works well:** Display + Entry, Compare + Compare, Just Works + Just Works
+- **Falls back:** Display + Display, Entry + Entry (both fall back to Just Works)
+- **Most flexible:** Include multiple methods and let the stack choose
+- **Most secure:** Use passkey methods for L3/L4 security
+- **Simplest:** Use `justworks` for basic pairing
+
+The Bluetooth stack automatically selects the pairing method based on both devices' I/O capabilities and the requested security level.
+
+### Preparing for Pairing
+
+**On the central**:
+
+On the central we only need to set the io capabilities and go for only `justworks` initially.
+
+```
+ATS iocap=justworks
+```
+
+**On the peripheral:**
+
+We set the io capabilities to `justworks` and `passkey_display`, create a minimal GATT table with one readable characteristic which gets permission `enc` for encrypted. The minimum iocap for encryption is `justworks` so let's start with that. We also update the characteristc value with some string.
+
+```
+ATS iocap=justworks
+OK
+AT+GATTSADD type=svc,uuid=FACE100008154711FEEDC0FFEEBABE00
+OK,svc=0
+AT+GATTSADD type=char,svc=0,uuid=FACE100108154711FEEDC0FFEEBABE00,len=20,props=rd|not,perm=enc
+OK,svc=0,char=0
+AT+GATTSREG
+OK
+AT+GATTSUPD svc=0,char=0,data="Pairing has worked!"
+OK
+```
+
+### "justworks" Pairing
+We can now connect from the central to the peripheral in the same way like we already did above but when we now try to read the characteristic, the permission setting on the peripheral's GATT table will trigger the pairing. Since we configured security level 2 in the GATT table, `justworks` pairing is sufficient and since we set the io capabilities to `justworks` as well, the stacks will go for that pairing method which does not require any user interaction.
+
+**On the central**:
+
+After the `AT+GATTREAD` command the peripheral will force pairing and we get the `PAIRING_COMPLETE` event as well as the `PAIRING_SECURITY_CHANGED` event followed by the successful `GATTRD` event with the string we updated into the GATT characteristic on the peripheral.
+
+```
+AT+CONNECT mac=DCC44A3890F8
+OK
+CONNECTED id=0,mac=DCC44A3890F8
+PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy
+AT+GATTQUERY id=0
+OK
+GATT id=0,status=OK,services=3,chars=7,descs=2
+svc[0] handles=1-8 uuid=0x1801
+  char[0] svc=0 handle=2 value=3 props=0x20 (ind) uuid=0x2A05
+    desc[0] svc=0 char=0 handle=4 uuid=0x2902
+  char[1] svc=0 handle=5 value=6 props=0x0A (rd|wrc) uuid=0x2B29
+  char[2] svc=0 handle=7 value=8 props=0x02 (rd) uuid=0x2B2A
+svc[1] handles=9-15 uuid=0x1800
+  char[0] svc=1 handle=10 value=11 props=0x0A (rd|wrc) uuid=0x2A00
+  char[1] svc=1 handle=12 value=13 props=0x02 (rd) uuid=0x2A01
+  char[2] svc=1 handle=14 value=15 props=0x02 (rd) uuid=0x2A04
+svc[2] handles=16-19 uuid=FACE1000-0815-4711-FEED-C0FFEEBABE00
+  char[0] svc=2 handle=17 value=18 props=0x12 (rd|not) uuid=FACE1001-0815-4711-FEED-C0FFEEBABE00
+    desc[0] svc=2 char=0 handle=19 uuid=0x2902
+ENDGATT
+AT+GATTREAD id=0,svc=2,char=0,fmt=asc
+OK
+PAIRING_COMPLETE id=0,mac=DCC44A3890F8,bonded=no
+PAIRING_SECURITY_CHANGED id=0,mac=DCC44A3890F8,level=2
+GATTRD id=0,status=OK,data="Pairing has worked!"
+```
+
+**On the peripheral:**
+
+Once the central tries to read the GATT characteristic with `perm=enc` setting, the peripheral automatically triggers pairing and once completed we get the events `PAIRING_CONFIRM`, `PAIRING_COMPLETE` and `PAIRING_SECURITY_CHANGED` and the read has worked on central side.
+
+```
+CONNECTED id=0,mac=EDFF171014B4
+PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy
+PAIRING_CONFIRM id=0,mac=EDFF171014B4
+PAIRING_COMPLETE id=0,mac=EDFF171014B4,bonded=no
+PAIRING_SECURITY_CHANGED id=0,mac=EDFF171014B4,level=2
+```
+
+### Pairing with Passkey
+Now lets go for more secure pairing with security level 3 and using a passkey. From the above section with working iocap commbination we go for displaying the passkey on the peripheral and entering it on the central, which is a pretty common scenario.
+
+**On the central**:
+
+We add `passkey_entry` to the io capabilities of our central and then repeat the above command flow. When we try to read the characteristic, the peripheral forces pairing with security level 3 and we receive the `PAIRING_PASSKEY_ENTRY` event. So, we need to enter the passkey displayed on the peripheral along with the `PAIRING_PASSKEY_DISPLAY` event which is "210457" in our example.
+
+Entering the passkey is done with the `AT+PAIRRESP` command.
+
+```
+ATS iocap=passkey_entry
+OK
+
+AT+CONNECT mac=DCC44A3890F8
+OK
+CONNECTED id=0,mac=DCC44A3890F8
+PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy
+AT+GATTQUERY id=0
+OK
+GATT id=0,status=OK,services=3,chars=7,descs=2
+svc[0] handles=1-8 uuid=0x1801
+  char[0] svc=0 handle=2 value=3 props=0x20 (ind) uuid=0x2A05
+    desc[0] svc=0 char=0 handle=4 uuid=0x2902
+  char[1] svc=0 handle=5 value=6 props=0x0A (rd|wrc) uuid=0x2B29
+  char[2] svc=0 handle=7 value=8 props=0x02 (rd) uuid=0x2B2A
+svc[1] handles=9-15 uuid=0x1800
+  char[0] svc=1 handle=10 value=11 props=0x0A (rd|wrc) uuid=0x2A00
+  char[1] svc=1 handle=12 value=13 props=0x02 (rd) uuid=0x2A01
+  char[2] svc=1 handle=14 value=15 props=0x02 (rd) uuid=0x2A04
+svc[2] handles=16-19 uuid=FACE1000-0815-4711-FEED-C0FFEEBABE00
+  char[0] svc=2 handle=17 value=18 props=0x12 (rd|not) uuid=FACE1001-0815-4711-FEED-C0FFEEBABE00
+    desc[0] svc=2 char=0 handle=19 uuid=0x2902
+ENDGATT
+AT+GATTREAD id=0,svc=2,char=0,fmt=asc
+OK
+PAIRING_PASSKEY_ENTRY id=0,mac=DCC44A3890F8
+AT+PAIRRESP id=0,passkey=210457
+OK
+PAIRING_COMPLETE id=0,mac=DCC44A3890F8,bonded=no
+PAIRING_SECURITY_CHANGED id=0,mac=DCC44A3890F8,level=4
+GATTRD id=0,status=OK,data="Pairing has worked!"
+```
+
+**On the peripheral:**
+
+We now add `passkey_display` to the io capabilites of the peripheral and set authentication for the characteristic (`perm=auth`) instead of encrytion.
+
+```
+ATS iocap=passkey_display
+OK
+AT+GATTSADD type=svc,uuid=FACE100008154711FEEDC0FFEEBABE00
+OK,svc=0
+AT+GATTSADD type=char,svc=0,uuid=FACE100108154711FEEDC0FFEEBABE00,len=20,props=rd|not,perm=auth
+OK,svc=0,char=0
+AT+GATTSREG
+OK
+AT+GATTSUPD svc=0,char=0,data="Pairing has worked!"
+OK
+
+CONNECTED id=0,mac=EDFF171014B4
+PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy
+PAIRING_PASSKEY_DISPLAY id=0,mac=EDFF171014B4,passkey=210457
+PAIRING_COMPLETE id=0,mac=EDFF171014B4,bonded=no
+PAIRING_SECURITY_CHANGED id=0,mac=EDFF171014B4,level=4
+DISCONNECTED id=0,reason=0x13
+CONNECTED id=0,mac=EDFF171014B4
+PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy
+PAIRING_CONFIRM id=0,mac=EDFF171014B4
+```
+
+### Using a Static Passkey
+
+In case we want to use passkey pairing on a peripheral which does neither have a display or a keyboard, a common approach is to use a static passkey which could be a default one on all devices or specific ones labelled to a device before shipping. This passkey would then be used for the first pairing with the device and then changed manually to a new value during that connection by e.g., a smartphone app.
+
+We have the config key `passkey` which can be used to set a fixed passkey.
+
+```
+ATS passkey=123456
+OK
+```
+
+Once this is set, the static passkey is active.
+
+**Note:** A static passkey cannot be changed on-the-fly again. This requires a (software `ATZ`) reset and also setting `ATS passkey=random` back to random passkeys requires a reset to become effective. This is a limitation of the underlying Zephyr BT stack.

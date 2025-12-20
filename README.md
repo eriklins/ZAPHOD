@@ -141,21 +141,21 @@ Set or query persistent configuration values (ATS).
      - Multiple values can be specified pipe-separated (e.g., `ATS iocap=justworks|passkey_entry|passkey_display`)
      - Example: `ATS iocap=?` returns the current I/O capability setting
      - Example: `ATS iocap=justworks|passkey_entry` sets multiple I/O capabilities
-  - `bondable` - Enable/disable bonding support (string setting, default: `y`, values: `y|Y|n|N`)
-     - `y` or `Y` - Enable bonding (default)
-     - `n` or `N` - Disable bonding
+  - `bondable` - Enable/disable bonding support (string setting, default: `n`, values: `y|Y|n|N`)
+     - `y` or `Y` - Enable bonding
+     - `n` or `N` - Disable bonding (default)
      - When bonding is disabled, pairing will not create bonds even if both devices support it
      - Example: `ATS bondable=?` returns the current bondable setting
      - Example: `ATS bondable=n` disables bonding
      - Example: `ATS bondable=y` enables bonding
-  - `passkey` - Fixed passkey for pairing (string setting, default: `none`, values: `none` or 6-digit number `000000-999999`)
-     - `none` - Use random passkeys for each pairing session (default)
+  - `passkey` - Fixed passkey for pairing (string setting, default: `random`, values: `random` or 6-digit number `000000-999999`)
+     - `random` - Use random passkeys for each pairing session (default)
      - `000000-999999` - Use a fixed 6-digit passkey for all pairing sessions
      - When a fixed passkey is set, it will be used for all pairing sessions instead of generating random passkeys
      - The passkey is only used when `iocap` includes `passkey_display` or `passkey_entry`
      - **Security Note**: Using a fixed passkey reduces security as it can be guessed by unauthorized devices. Use random passkeys (default) for better security.
      - Example: `ATS passkey=?` returns the current passkey setting
-     - Example: `ATS passkey=none` uses random passkeys (default)
+     - Example: `ATS passkey=random` uses random passkeys (default)
      - Example: `ATS passkey=123456` sets a fixed passkey of 123456
      - Example: `ATS passkey=000000` sets a fixed passkey of 000000
 - **BLE Advertising Parameters:**

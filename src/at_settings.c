@@ -39,8 +39,8 @@
 /* I/O capability default */
 #define AT_SETTINGS_DEFAULT_IOCAP "justworks"
 #define AT_SETTINGS_MAX_IOCAP_LEN 128
-/* Fixed passkey default: "none" means use random passkeys */
-#define AT_SETTINGS_DEFAULT_PASSKEY "none"
+/* Fixed passkey default: "random" means use random passkeys */
+#define AT_SETTINGS_DEFAULT_PASSKEY "random"
 #define AT_SETTINGS_MAX_PASSKEY_LEN 16
 /* VSP UUID defaults (128-bit UUID as 32 hex characters) */
 #define AT_SETTINGS_DEFAULT_VSP_SVC_UUID "569a1101b87f490c92cb11ba5ea5167c"
@@ -199,7 +199,7 @@ static const struct string_setting_metadata string_settings_metadata[] = {
 	},
 	{
 		.name = "bondable",
-		.default_value = "y",
+		.default_value = "n",
 		.max_len = 4, /* "yes" or "no" */
 	},
 	{
@@ -931,15 +931,15 @@ static int validate_vsp_tx_props_value(const char *value)
 	return 0;
 }
 
-/* Validate passkey value - must be "none" or a 6-digit number (000000-999999) */
+/* Validate passkey value - must be "random" or a 6-digit number (000000-999999) */
 static int validate_passkey_value(const char *value)
 {
 	if (value == NULL || strlen(value) == 0) {
 		return -EINVAL;
 	}
 
-	/* Check if disabled (use random passkeys) */
-	if (strcasecmp(value, "none") == 0) {
+	/* Check if random (use random passkeys) */
+	if (strcasecmp(value, "random") == 0) {
 		return 0;
 	}
 

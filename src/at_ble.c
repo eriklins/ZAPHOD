@@ -663,13 +663,13 @@ static void format_gatt_props(uint8_t props, char *buf, size_t buf_len)
 void at_ble_apply_passkey_setting(void)
 {
 #if defined(CONFIG_BT_FIXED_PASSKEY)
-	char passkey_str[16]; /* Enough for "none" or 6-digit number */
+	char passkey_str[16]; /* Enough for "random" or 6-digit number */
 	int ret = at_settings_get_string("passkey", passkey_str, sizeof(passkey_str));
 	
 	if (ret >= 0) {
-		/* Check if passkey is "none" (use random passkeys) */
-		if (strcasecmp(passkey_str, "none") == 0) {
-			/* For "none", don't set a fixed passkey - stack will use random passkeys */
+		/* Check if passkey is "random" (use random passkeys) */
+		if (strcasecmp(passkey_str, "random") == 0) {
+			/* For "random", don't set a fixed passkey - stack will use random passkeys */
 			/* Note: With CONFIG_BT_FIXED_PASSKEY enabled, if bt_passkey_set() is not called,
 			 * the stack behavior depends on the Zephyr version. Some versions may require
 			 * bt_passkey_set() to be called. If random passkeys are needed, consider
@@ -1087,7 +1087,7 @@ void at_ble_apply_bondable_setting(void)
 {
 	char bondable_str[8];
 	int ret = at_settings_get_string("bondable", bondable_str, sizeof(bondable_str));
-	bool bondable = true; /* Default: enabled */
+	bool bondable = false; /* Default: disabled */
 
 	if (ret >= 0) {
 		/* Parse bondable value (case-insensitive) */
@@ -1096,7 +1096,7 @@ void at_ble_apply_bondable_setting(void)
 		} else if (strcasecmp(bondable_str, "y") == 0) {
 			bondable = true;
 		}
-		/* Default is true if value is invalid or not found */
+		/* Default is false if value is invalid or not found */
 	}
 
 	bt_set_bondable(bondable);
@@ -4299,16 +4299,20 @@ static int parse_ascii_string(const char *ascii_str, uint8_t *out, size_t *out_l
 		return -EINVAL;
 	}
 
-	/* Check for quotes */
-	size_t ascii_len = strlen(ascii_str);
-	if (ascii_len < 2 || ascii_str[0] != '"' || ascii_str[ascii_len - 1] != '"') {
-		return -EINVAL; /* Must be quoted */
+	/* Check for opening quote */
+	if (ascii_str[0] != '"') {
+		return -EINVAL; /* Must start with quote */
+	}
+
+	/* Find closing quote */
+	const char *end_quote = strchr(ascii_str + 1, '"');
+	if (end_quote == NULL) {
+		return -EINVAL; /* No closing quote found */
 	}
 
 	/* Extract string between quotes */
 	const char *start = ascii_str + 1;
-	const char *end = ascii_str + ascii_len - 1;
-	size_t len = end - start;
+	size_t len = end_quote - start;
 
 	if (len > max_len) {
 		return -ENOSPC; /* Too long */
