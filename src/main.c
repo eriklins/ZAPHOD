@@ -818,7 +818,7 @@ static void at_process_command(const char *cmd)
 		if (*param_str == '?') {
 			static const char info_keys[] =
 				"name, board, app_ver, zep_ver, ble_mac, phys, "
-				"max_conn, max_paired, max_mtu";
+				"max_conn, max_paired, max_mtu, dle_supported";
 			at_uart_send_line(info_keys);
 			return;
 		}
@@ -961,6 +961,15 @@ static void at_process_command(const char *cmd)
 			}
 			snprintf(mtu_str, sizeof(mtu_str), "%u", max_mtu);
 			at_uart_send_line(mtu_str);
+			return;
+		}
+
+		if (strcmp(key_buf, "dle_supported") == 0) {
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+			at_uart_send_line("1");
+#else
+			at_uart_send_line("0");
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 			return;
 		}
 
@@ -1198,8 +1207,8 @@ static void at_process_command(const char *cmd)
 					extern void at_ble_apply_vsp_discon_setting(void);
 					at_ble_apply_vsp_discon_setting();
 				}
-				/* If uart_flow was changed, apply the new setting */
-				if (strcmp(name_buf, "uart_flow") == 0) {
+				/* If uart_flow or uart_rts_level was changed, apply the new setting */
+				if (strcmp(name_buf, "uart_flow") == 0 || strcmp(name_buf, "uart_rts_level") == 0) {
 					at_uart_apply_flow_control_setting();
 				}
 				/* If nfc_event was changed, apply the new setting (only when NFC is enabled) */
@@ -3908,6 +3917,96 @@ static void at_process_command(const char *cmd)
 		return;
 	}
 
+	/* Check for AT+REQDLE (request data length extension) */
+	if (strncmp(normalized, "AT+REQDLE", 9) == 0) {
+		const char *param_str = original_cmd;
+		bool has_id = false;
+		uint8_t slot_id = 0;
+
+		/* Skip "AT" */
+		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
+		    (param_str[1] == 'T' || param_str[1] == 't')) {
+			param_str += 2;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		if (*param_str == '+') {
+			param_str++;
+			if (strncasecmp_local(param_str, "REQDLE", 6) == 0) {
+				param_str += 6;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		while (*param_str == ' ' || *param_str == '\t') {
+			param_str++;
+		}
+
+		/* Parse id= parameter (mandatory) */
+		while (*param_str != '\0') {
+			while (*param_str == ' ' || *param_str == '\t') {
+				param_str++;
+			}
+
+			if (*param_str == '\0') {
+				break;
+			}
+
+			if (strncasecmp_local(param_str, "id=", 3) == 0) {
+				char *endptr;
+				param_str += 3;
+				unsigned long val = strtoul(param_str, &endptr, 10);
+				if (endptr == param_str || val > 255 ||
+				    (*endptr != '\0' && *endptr != ',' &&
+				     !isspace((unsigned char)*endptr))) {
+					at_uart_send_line("ERROR");
+					return;
+				}
+				slot_id = (uint8_t)val;
+				has_id = true;
+				param_str = endptr;
+			} else {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			/* Skip comma if present */
+			if (*param_str == ',') {
+				param_str++;
+			}
+		}
+
+		if (!has_id) {
+			at_uart_send_line("ERROR");
+			return;
+		}
+
+		int ret = at_ble_req_dle(slot_id);
+		if (ret == 0) {
+			at_uart_send_line("OK");
+		} else if (ret == -ENOTCONN) {
+			at_uart_send_line("ERROR: connection not found");
+		} else if (ret == -ENOTSUP) {
+			at_uart_send_line("ERROR: data length extension not supported");
+		} else {
+			at_uart_send_line("ERROR");
+		}
+		return;
+	}
+
 	/* Check for AT+REQMTU (request MTU exchange) */
 	if (strncmp(normalized, "AT+REQMTU", 9) == 0) {
 		const char *param_str = original_cmd;
@@ -6044,6 +6143,7 @@ static void at_process_command(const char *cmd)
 		at_uart_send_line_blocking("  AT+GATTSUPD svc=<n>,char=<n>,data=<hex|\"ASCII\">", 2000);
 		at_uart_send_line_blocking("  AT+GATTSDEVNAME <name>|\"<name>\"", 2000);
 		at_uart_send_line_blocking("  AT+REQMTU id=<n>", 2000);
+		at_uart_send_line_blocking("  AT+REQDLE id=<n>", 2000);
 		at_uart_send_line_blocking("  AT+REQPHY id=<n>,phy=<1mphy|2mphy|lecoded>", 2000);
 		at_uart_send_line_blocking("  AT+CONPARM id=<n>,<param>", 2000);
 		at_uart_send_line_blocking("  AT+PAIR id=<n>[,level=2|3|4]", 2000);

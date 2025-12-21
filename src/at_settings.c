@@ -105,6 +105,10 @@ static const char *const iocap_valid_values[] = {
 #define AT_SETTINGS_DEFAULT_UART_BAUD 115200
 #define AT_SETTINGS_MIN_UART_BAUD 1200
 #define AT_SETTINGS_MAX_UART_BAUD 2000000
+/* UART RTS threshold (buffer fill percentage at which RTS deasserts) */
+#define AT_SETTINGS_DEFAULT_UART_RTS_THRESHOLD 10  /* 10% buffer fill */
+#define AT_SETTINGS_MIN_UART_RTS_THRESHOLD 1       /* 1% minimum */
+#define AT_SETTINGS_MAX_UART_RTS_THRESHOLD 100     /* 100% maximum */
 
 /* Setting metadata structure */
 struct setting_metadata {
@@ -181,6 +185,12 @@ static const struct setting_metadata settings_metadata[] = {
 		.min_value = AT_SETTINGS_MIN_UART_BAUD,
 		.max_value = AT_SETTINGS_MAX_UART_BAUD,
 		.default_value = AT_SETTINGS_DEFAULT_UART_BAUD,
+	},
+	{
+		.name = "uart_rts_level",
+		.min_value = AT_SETTINGS_MIN_UART_RTS_THRESHOLD,
+		.max_value = AT_SETTINGS_MAX_UART_RTS_THRESHOLD,
+		.default_value = AT_SETTINGS_DEFAULT_UART_RTS_THRESHOLD,
 	},
 };
 

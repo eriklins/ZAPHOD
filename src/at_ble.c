@@ -25,6 +25,10 @@
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/att.h>
 #include <zephyr/bluetooth/gap.h>
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+/* Forward declaration for data length extension function */
+int bt_le_set_data_len(struct bt_conn *conn, uint16_t tx_max_len, uint16_t tx_max_time);
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 #include <zephyr/sys/util.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/device.h>
@@ -293,6 +297,10 @@ static struct k_work bond_list_work;
 /* VSP auto-GATT query delayed work */
 static struct k_work_delayable vsp_gatt_query_work;
 static uint8_t vsp_gatt_query_slot_id;
+
+/* VSP auto-DLE request delayed work */
+static struct k_work_delayable vsp_dle_request_work;
+static uint8_t vsp_dle_request_slot_id;
 
 /* VSP service and characteristic check work */
 static struct k_work vsp_svc_check_work;
@@ -564,6 +572,17 @@ static void vsp_gatt_query_handler(struct k_work *work)
 
 	/* Trigger GATT query for the VSP connection */
 	at_ble_gattquery(vsp_gatt_query_slot_id);
+}
+
+/* VSP auto-DLE request handler - called after connection delay */
+static void vsp_dle_request_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+	/* Request DLE for the VSP connection */
+	at_ble_req_dle(vsp_dle_request_slot_id);
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 }
 
 static void scan_timeout_handler(struct k_work *work)
@@ -934,6 +953,9 @@ static void vsp_uart_forward_handler(struct k_work *work);
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
 static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *info);
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+static void le_data_len_updated(struct bt_conn *conn, struct bt_conn_le_data_len_info *info);
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 
 /* Authentication callbacks structure - built dynamically based on iocap setting */
 static struct bt_conn_auth_cb auth_cb;
@@ -2040,6 +2062,9 @@ int at_ble_init(void)
 	/* Apply gpio_ovfl setting */
 	at_ble_apply_gpio_ovfl_setting();
 
+	/* Initialize cached VSP mode state */
+	at_uart_update_vsp_mode_cache(false);
+
 	/* Apply VSP peripheral setting (register service if enabled) */
 	at_ble_apply_vsp_periph_setting();
 
@@ -2056,6 +2081,7 @@ int at_ble_init(void)
 	k_work_init(&gatt_notify_work, process_gatt_notify_work);
 	k_work_init(&bond_list_work, process_bond_list_work);
 	k_work_init_delayable(&vsp_gatt_query_work, vsp_gatt_query_handler);
+	k_work_init_delayable(&vsp_dle_request_work, vsp_dle_request_handler);
 	k_work_init(&vsp_svc_check_work, vsp_svc_check_handler);
 	k_work_init_delayable(&vsp_uart_forward_work, vsp_uart_forward_handler);
 	k_work_init_delayable(&vsp_adv_restart_work, vsp_adv_restart_handler);
@@ -2657,6 +2683,8 @@ static void vsp_svc_check_handler(struct k_work *work)
 						if (sub_err == 0) {
 							/* Subscription successful - activate VSP mode */
 							slot->vsp_mode_active = true;
+							/* Update cached VSP mode state for ISR */
+							at_uart_update_vsp_mode_cache(true);
 							char msg[128];
 							snprintf(msg, sizeof(msg),
 								 "VSP_MODE_ACTIVE id=%u", slot->id);
@@ -2926,6 +2954,8 @@ static void vsp_periph_clear_active_connection(void)
 	vsp_periph.indication_in_flight = false;
 	vsp_periph.notification_in_flight = false;
 	vsp_periph.active = false;
+	/* Update cached VSP mode state for ISR */
+	at_uart_update_vsp_mode_cache(at_ble_is_vsp_mode_active());
 	if (vsp_periph.conn != NULL) {
 		bt_conn_unref(vsp_periph.conn);
 		vsp_periph.conn = NULL;
@@ -3165,6 +3195,9 @@ static void vsp_periph_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 	vsp_periph.tx_notify_enabled = notify && vsp_periph.tx_notify_supported;
 	vsp_periph.tx_indicate_enabled = indicate && vsp_periph.tx_indicate_supported;
 	vsp_periph.active = vsp_periph.tx_notify_enabled || vsp_periph.tx_indicate_enabled;
+
+	/* Update cached VSP mode state for ISR */
+	at_uart_update_vsp_mode_cache(at_ble_is_vsp_mode_active());
 
 	if (vsp_periph.active) {
 		char line[48];
@@ -4196,6 +4229,8 @@ static void process_gatt_notify_work(struct k_work *work)
 			    msg.svc_idx == slot->vsp_svc_idx &&
 			    msg.char_idx == slot->vsp_tx_char_idx) {
 				slot->vsp_mode_active = false;
+				/* Update cached VSP mode state for ISR */
+				at_uart_update_vsp_mode_cache(at_ble_is_vsp_mode_active());
 				char line[96];
 				snprintf(line, sizeof(line), "VSP_MODE_INACTIVE id=%u,reason=unsubscribed",
 					 msg.slot_id);
@@ -4892,14 +4927,34 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	snprintf(ok_msg, sizeof(ok_msg), "CONNECTED id=%u,mac=%s", slot->id, mac_str);
 	at_uart_send_line(ok_msg);
 
-	/* If this is a VSP connection, automatically request MTU exchange and query GATT table */
+	/* If this is a VSP connection (central role), automatically request MTU exchange, data length extension, and query GATT table */
 	if (slot->is_vsp) {
 		at_ble_req_mtu(slot->id);
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+		/* Request data length extension for VSP connections to maximize throughput */
+		/* BLE 5.0+ supports up to 251 bytes per packet (vs default 27 bytes) */
+		/* Note: Both central and peripheral must request DLE to get bidirectional 251 bytes */
+		/* Defer DLE request to allow connection to stabilize at Link Layer */
+		/* Use a short delay (100ms) to ensure connection is ready for Link Layer operations */
+		vsp_dle_request_slot_id = slot->id;
+		k_work_schedule(&vsp_dle_request_work, K_MSEC(100));
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 		/* Defer GATT query to allow connection to stabilize */
 		/* Use a short delay (200ms) to ensure connection is ready for GATT operations */
 		vsp_gatt_query_slot_id = slot->id;
 		k_work_schedule(&vsp_gatt_query_work, K_MSEC(200));
 	}
+
+	/* If VSP peripheral mode is enabled, also request DLE for incoming connections */
+	/* This ensures bidirectional DLE negotiation (both TX and RX directions) */
+	/* The central will request DLE, and the peripheral should also request it */
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+	if (vsp_periph.setting_enabled) {
+		/* Request data length extension for VSP peripheral connections */
+		/* Both devices need to request DLE to negotiate both directions to 251 bytes */
+		at_ble_req_dle(slot->id);
+	}
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 }
 
 /* Disconnection callback */
@@ -4917,9 +4972,12 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		memset(&slot->exchange_params, 0, sizeof(slot->exchange_params));
 	}
 
-	/* Cancel any pending VSP GATT query and service check if this was a VSP connection */
+	/* Cancel any pending VSP GATT query, DLE request, and service check if this was a VSP connection */
 	if (slot->is_vsp) {
 		k_work_cancel_delayable(&vsp_gatt_query_work);
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+		k_work_cancel_delayable(&vsp_dle_request_work);
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 		k_work_cancel(&vsp_svc_check_work);
 	}
 
@@ -4927,6 +4985,8 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	if (slot->vsp_mode_active) {
 		k_work_cancel_delayable(&vsp_uart_forward_work);
 		slot->vsp_mode_active = false;
+		/* Update cached VSP mode state for ISR */
+		at_uart_update_vsp_mode_cache(at_ble_is_vsp_mode_active());
 		char vsp_msg[96];
 		snprintf(vsp_msg, sizeof(vsp_msg), "VSP_MODE_INACTIVE id=%u,reason=disconnected",
 			 slot->id);
@@ -5025,6 +5085,28 @@ static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *inf
 	at_uart_send_line(msg);
 }
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
+
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+/* Data length updated callback */
+static void le_data_len_updated(struct bt_conn *conn, struct bt_conn_le_data_len_info *info)
+{
+	struct conn_slot *slot = conn_slot_find_by_conn(conn);
+
+	if (slot == NULL || info == NULL) {
+		return;
+	}
+
+	/* Always send DLE_CHANGED event to help debug DLE negotiation */
+	/* Note: tx_max_len is what THIS device can transmit (peer's RX capability) */
+	/*       rx_max_len is what THIS device can receive (peer's TX capability) */
+	/* So if central requests DLE: central TX=251 means peripheral RX=251 */
+	/*     But central RX=27 means peripheral TX=27 (peripheral didn't request or support higher) */
+	char msg[80];
+	snprintf(msg, sizeof(msg), "DLE_CHANGED id=%u,tx_len=%u,rx_len=%u",
+		 slot->id, info->tx_max_len, info->rx_max_len);
+	at_uart_send_line(msg);
+}
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 
 /* Security changed callback */
 static void security_changed(struct bt_conn *conn, bt_security_t level,
@@ -5255,6 +5337,9 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
 	.le_phy_updated = le_phy_updated,
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+	.le_data_len_updated = le_data_len_updated,
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 };
 
 int at_ble_disconnect(uint8_t slot_id)
@@ -6228,6 +6313,40 @@ int at_ble_req_mtu(uint8_t slot_id)
 	}
 
 	return 0;
+}
+
+int at_ble_req_dle(uint8_t slot_id)
+{
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+	struct conn_slot *slot = conn_slot_find_active(slot_id);
+
+	if (slot == NULL) {
+		return -ENOTCONN;
+	}
+
+	if (slot->conn == NULL) {
+		return -ENOTCONN;
+	}
+
+	/* Request data length extension to maximum (251 bytes) */
+	/* BLE 5.0+ supports up to 251 bytes per packet (vs default 27 bytes) */
+	int ret = bt_le_set_data_len(slot->conn, BT_GAP_DATA_LEN_MAX, BT_GAP_DATA_TIME_MAX);
+	if (ret == -EALREADY) {
+		/* DLE already at requested value - this is fine */
+		return 0;
+	}
+	if (ret != 0) {
+		/* Request failed - return error code for debugging */
+		return ret;
+	}
+
+	/* Request was successfully initiated - negotiation will complete asynchronously */
+	/* The le_data_len_updated callback will be called when negotiation completes */
+	return 0;
+#else
+	ARG_UNUSED(slot_id);
+	return -ENOTSUP;
+#endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 }
 
 int at_ble_get_conn_param(uint8_t slot_id, const char *param_name, char *value_str, size_t value_str_len)

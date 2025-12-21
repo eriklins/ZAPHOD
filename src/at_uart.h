@@ -28,6 +28,8 @@ int at_uart_get_line(char *line, size_t max_len, k_timeout_t timeout);
 
 /* VSP mode support - check if any connection is in VSP mode */
 bool at_uart_is_vsp_mode_active(void);
+/* Update cached VSP mode state (called from at_ble.c when VSP mode changes) */
+void at_uart_update_vsp_mode_cache(bool vsp_mode_active);
 /* VSP mode support - get raw bytes from UART ring buffer */
 size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len);
 

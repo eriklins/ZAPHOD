@@ -208,10 +208,18 @@ static int at_usb_init_device(void)
 
 static at_uart_line_callback_t line_callback;
 static struct k_work at_uart_process_work;
+/* Variables used by both USB CDC ACM and hardware UART */
+static bool uart_vsp_mode_cached = false; /* Cached VSP mode state to avoid function calls in ISR */
+static bool uart_work_pending = false; /* Flag to track if work needs to be scheduled */
+static bool uart_sem_pending = false; /* Flag to track if semaphore needs to be given */
 #if !AT_UART_IS_USB_CDC_ACM
 static struct k_work at_uart_break_work;
 static bool uart_flow_control_enabled = false;
 static bool uart_rts_configured = false;
+static bool uart_rts_last_state = true; /* Track last RTS state (true = asserted/ready) */
+static bool uart_vsp_work_pending = false; /* Flag to track if VSP work needs to be scheduled */
+static bool uart_rts_update_pending = false; /* Flag to track if RTS needs to be updated */
+static uint8_t uart_rts_level = 10; /* RTS level: buffer fill percentage at which RTS deasserts (default 10%) */
 
 static void at_uart_update_rts(void);
 #endif
@@ -305,7 +313,8 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 		/* Check if break condition is detected */
 		if (err & UART_BREAK) {
 			/* Only disconnect VSP if there's an active VSP connection */
-			if (at_uart_is_vsp_mode_active()) {
+			/* Use cached value to avoid function call overhead in ISR */
+			if (uart_vsp_mode_cached) {
 				/* Submit work to handle break (disconnect VSP) */
 				k_work_submit(&at_uart_break_work);
 			}
@@ -316,13 +325,6 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 
 	while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
 		if (uart_irq_rx_ready(dev)) {
-#if !AT_UART_IS_USB_CDC_ACM
-			/* Update RTS based on current buffer state BEFORE reading */
-			if (uart_flow_control_enabled) {
-				at_uart_update_rts();
-			}
-#endif
-			
 			uint8_t buf[16];
 			int rx = uart_fifo_read(dev, buf, sizeof(buf));
 
@@ -332,7 +334,9 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 				if (written < rx) {
 					/* Buffer overflow - some data was lost */
 					/* In VSP mode, this is critical - data loss occurred */
+#if defined(CONFIG_LOG) && (CONFIG_LOG_DEFAULT_LEVEL >= LOG_LEVEL_WRN)
 					LOG_WRN("UART RX buffer overflow, %u bytes lost", rx - written);
+#endif
 					
 #if !AT_UART_IS_USB_CDC_ACM
 					/* Trigger GPIO overflow indicator if configured */
@@ -341,40 +345,38 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 #endif
 				}
 
-				/* Always trigger processing if any data was written */
+				/* Mark that semaphore and work need to be handled if any data was written */
 				if (written > 0) {
-					k_sem_give(&at_uart_rx_sem);
+					/* Defer k_sem_give() to end of ISR to avoid multiple calls */
+					uart_sem_pending = true;
 					
 #if !AT_UART_IS_USB_CDC_ACM
-					/* Update RTS signal based on new buffer fill level after writing */
+					/* Mark RTS update as pending (defer to end of ISR) */
 					if (uart_flow_control_enabled) {
-						at_uart_update_rts();
+						uart_rts_update_pending = true;
 					}
 					
-					/* If VSP mode is active, trigger VSP handler directly for low latency */
-					if (at_uart_is_vsp_mode_active()) {
-						/* Forward declaration - will be implemented in at_ble.c */
-						extern void at_ble_vsp_trigger_uart_forward(void);
-						at_ble_vsp_trigger_uart_forward();
+					/* Set flags to schedule work at end of ISR (avoid multiple schedules) */
+					if (uart_vsp_mode_cached) {
+						uart_vsp_work_pending = true;
 					} else {
-						/* Normal mode: submit work to process the received data */
-						k_work_submit(&at_uart_process_work);
+						uart_work_pending = true;
 					}
 #else
-					/* USB CDC ACM: submit work to process the received data (AT commands) */
-					k_work_submit(&at_uart_process_work);
+					/* USB CDC ACM: mark work as pending */
+					uart_work_pending = true;
 #endif
 				}
 #if !AT_UART_IS_USB_CDC_ACM
 				else if (uart_flow_control_enabled) {
-					/* Even if no data was written (buffer full), update RTS */
+					/* Even if no data was written (buffer full), mark RTS update as pending */
 					/* This ensures RTS reflects the current buffer state */
-					at_uart_update_rts();
+					uart_rts_update_pending = true;
 					
 					/* Still trigger VSP handler if active to try to drain buffer */
-					if (at_uart_is_vsp_mode_active()) {
-						extern void at_ble_vsp_trigger_uart_forward(void);
-						at_ble_vsp_trigger_uart_forward();
+					/* Use cached value to avoid function call overhead in ISR */
+					if (uart_vsp_mode_cached) {
+						uart_vsp_work_pending = true;
 					}
 				}
 #endif
@@ -405,6 +407,43 @@ static void at_uart_isr(const struct device *dev, void *user_data)
 			}
 		}
 	}
+	
+	/* Defer all non-critical operations to end of ISR to minimize ISR overhead */
+	
+	/* Give semaphore once if any data was written (deferred from loop) */
+	if (uart_sem_pending) {
+		uart_sem_pending = false;
+		k_sem_give(&at_uart_rx_sem);
+	}
+	
+#if !AT_UART_IS_USB_CDC_ACM
+	/* Update RTS signal once at end of ISR (deferred from loop) */
+	/* Updating at end is more accurate - reflects buffer state after all data is processed */
+	/* The slight delay (few microseconds) is acceptable since we process data quickly */
+	if (uart_rts_update_pending) {
+		uart_rts_update_pending = false;
+		if (uart_flow_control_enabled) {
+			at_uart_update_rts();
+		}
+	}
+	
+	/* Schedule work only once at the end of ISR to minimize work queue overhead */
+	if (uart_vsp_work_pending) {
+		uart_vsp_work_pending = false;
+		/* Forward declaration - will be implemented in at_ble.c */
+		extern void at_ble_vsp_trigger_uart_forward(void);
+		at_ble_vsp_trigger_uart_forward();
+	} else if (uart_work_pending) {
+		uart_work_pending = false;
+		k_work_submit(&at_uart_process_work);
+	}
+#else
+	/* Schedule work only once at the end of ISR to minimize work queue overhead */
+	if (uart_work_pending) {
+		uart_work_pending = false;
+		k_work_submit(&at_uart_process_work);
+	}
+#endif
 }
 
 int at_uart_init(void)
@@ -760,9 +799,14 @@ int at_uart_get_baudrate(uint32_t *baudrate)
 
 bool at_uart_is_vsp_mode_active(void)
 {
-	/* Forward declaration - will be implemented in at_ble.c */
-	extern bool at_ble_is_vsp_mode_active(void);
-	return at_ble_is_vsp_mode_active();
+	/* Return cached value - updated by at_uart_update_vsp_mode_cache() */
+	return uart_vsp_mode_cached;
+}
+
+/* Update cached VSP mode state (called from at_ble.c when VSP mode changes) */
+void at_uart_update_vsp_mode_cache(bool vsp_mode_active)
+{
+	uart_vsp_mode_cached = vsp_mode_active;
 }
 
 size_t at_uart_get_raw_bytes(uint8_t *buffer, size_t max_len)
@@ -809,6 +853,17 @@ int at_uart_apply_flow_control_setting(void)
 		uart_flow_control_enabled = (flow_str[0] == 'y' || flow_str[0] == 'Y');
 	}
 	
+	/* Read RTS level setting (buffer fill percentage at which RTS deasserts) */
+	int32_t threshold_val;
+	ret = at_settings_get("uart_rts_level", &threshold_val);
+	if (ret == 0) {
+		/* Valid range is 1-100, but at_settings_get already validates */
+		uart_rts_level = (uint8_t)threshold_val;
+	} else {
+		/* Use default if not set */
+		uart_rts_level = 10;
+	}
+	
 	/* Ensure UART flow control is disabled (we control RTS manually via GPIO) */
 	struct uart_config uart_cfg;
 	ret = uart_config_get(at_uart_dev, &uart_cfg);
@@ -849,8 +904,15 @@ int at_uart_apply_flow_control_setting(void)
 		
 		uart_rts_configured = true;
 		
+		/* Initialize last RTS state based on current buffer fill level */
+		size_t size = ring_buf_size_get(&at_uart_rx_ring);
+		size_t capacity = AT_UART_RX_RING_SIZE;
+		/* RTS asserts when buffer fill level is below threshold */
+		/* Threshold is buffer fill percentage (e.g., 25 = RTS deasserts at 25% full) */
+		uart_rts_last_state = (size * 100) < (capacity * uart_rts_level);
+		
 		/* Set initial RTS state based on buffer fill level */
-		at_uart_update_rts();
+		gpio_pin_set(at_uart_gpio_dev, AT_UART_RTS_PIN, uart_rts_last_state ? 1 : 0);
 	} else {
 		/* Flow control disabled - deconfigure RTS pin if it was configured */
 		if (uart_rts_configured && AT_UART_RTS_PIN != 0xFF) {
@@ -864,6 +926,7 @@ int at_uart_apply_flow_control_setting(void)
 }
 
 /* Update RTS signal based on ring buffer fill level (hardware UART only) */
+/* Only updates GPIO if the state has changed to minimize ISR overhead */
 #if !AT_UART_IS_USB_CDC_ACM
 static void at_uart_update_rts(void)
 {
@@ -875,19 +938,22 @@ static void at_uart_update_rts(void)
 		return;
 	}
 	
-	/* Get ring buffer size and calculate space available */
+	/* Get ring buffer size and calculate buffer fill level */
 	size_t size = ring_buf_size_get(&at_uart_rx_ring);
 	size_t capacity = AT_UART_RX_RING_SIZE;
-	size_t space = capacity - size;
 	
-	/* Assert RTS (ready to receive) when buffer has >50% space available */
-	/* Deassert RTS (not ready) when buffer has <=50% space available */
-	/* Use 50% threshold to assert RTS earlier and prevent buffer overflow */
+	/* Assert RTS (ready to receive) when buffer fill level is below threshold */
+	/* Deassert RTS (not ready) when buffer fill level reaches or exceeds threshold */
+	/* Threshold is buffer fill percentage (e.g., 25 = RTS deasserts at 25% full) */
 	/* Multiply first to avoid integer division precision issues */
 	/* RTS is active-low: GPIO_ACTIVE_LOW means 1 = asserted (ready), 0 = deasserted (not ready) */
-	bool rts_assert = (space * 100) > (capacity * 50);
+	bool rts_assert = (size * 100) < (capacity * uart_rts_level);
 	
-	gpio_pin_set(at_uart_gpio_dev, AT_UART_RTS_PIN, rts_assert ? 1 : 0);
+	/* Only update GPIO if state has changed to minimize ISR overhead */
+	if (rts_assert != uart_rts_last_state) {
+		gpio_pin_set(at_uart_gpio_dev, AT_UART_RTS_PIN, rts_assert ? 1 : 0);
+		uart_rts_last_state = rts_assert;
+	}
 }
 #endif
 

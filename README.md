@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.3.7, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.4.0, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 **Quick Start Guide**: See the [ZAPHOD Quick Start Guide](https://github.com/eriklins/ZAPHOD/blob/main/QSG.md) for a comprehensive introduction with command sequences for common use-cases.
 
@@ -110,6 +110,8 @@ Query runtime/device info and supported capabilities.
      - `max_conn` - Returns maximum simultaneous connections (`CONFIG_BT_MAX_CONN`)
      - `max_paired` - Returns bonding database size (`CONFIG_BT_MAX_PAIRED`)
      - `max_mtu` - Returns maximum MTU size that will be requested during MTU exchange (in bytes)
+     - `dle_supported` - Returns `1` if Data Length Extension (DLE) is supported, `0` otherwise (only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled)
+     - `max_dle` - Returns maximum Data Length Extension (DLE) size that will be requested (in bytes, from `CONFIG_BT_CTLR_DATA_LENGTH_MAX`). Returns `0` if DLE is not supported (config not set)
 
 ### Set Configration Parameters
 
@@ -309,7 +311,8 @@ Set or query persistent configuration values (ATS).
      - Example: `ATS gpio_ovfl=none` disables the GPIO overflow indicator
 - **UART Parameters:**
   - `uart_baud` - UART baud rate for the AT interface (int setting, default: 115200, range: 1200-2000000). On change, the module replies `OK` at the old baud, flushes, and then switches to the new baud.
-  - `uart_flow` - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: `n`, values: `y|Y|n|N`). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. RTS is asserted (ready to receive) when the buffer has >20% space available, and deasserted (not ready) when the buffer has <20% space available. Requires RTS/CTS pins to be configured in the devicetree overlay.
+  - `uart_flow` - Enable/disable UART hardware flow control (RTS/CTS) (string setting, default: `n`, values: `y|Y|n|N`). When enabled, RTS is automatically controlled based on the RX ring buffer fill level to prevent buffer overflow. Requires RTS/CTS pins to be configured in the devicetree overlay.
+  - `uart_rts_level` - RTS deassertion level as buffer fill percentage (int setting, default: 10, range: 1-100). RTS deasserts (not ready) when the buffer fill level reaches or exceeds this percentage. Lower values deassert RTS earlier, providing more headroom but potentially reducing throughput. Higher values allow more data to accumulate before deasserting RTS. Example: `ATS uart_rts_level=10` deasserts RTS when buffer is 10% full (default), `ATS uart_rts_level=50` deasserts when buffer is 50% full.
 
 # BLE Central Role Commands
 
@@ -452,6 +455,7 @@ Control the UART-over-BLE virtual serial service behavior in central role.
   - Returns `OK` immediately if the command is properly formatted (connection is attempted asynchronously)
   - On successful connection, automatically:
     - Requests MTU exchange
+    - Requests Data Length Extension (DLE) to maximize throughput (if supported)
     - Queries the GATT table
     - Checks for VSP service UUID (configured via `ATS vsp_svc_uuid`)
     - Checks for VSP TX characteristic UUID (configured via `ATS vsp_tx_uuid`)
@@ -723,6 +727,15 @@ Request updates to connection MTU/PHY and inspect current link parameters.
   - MTU exchange is asynchronous; the actual negotiated MTU is the **minimum** of what both devices support
   - When the exchange completes, a `MTU_CHANGED id=<slot>,mtu=<size>` event is sent with the negotiated MTU
   - Example: `AT+REQMTU id=0` requests MTU exchange; if the peer supports 65 bytes and your stack requests 517, the negotiated MTU will be 65 bytes
+- `AT+REQDLE id=<slot>` - Request Data Length Extension (DLE) for an active BLE connection
+  - `id=<slot>` - Connection slot index (mandatory)
+  - Requests data length extension to maximum (see `AT I max_dle` to query the configured maximum value, typically 251 bytes) to increase BLE packet payload size beyond the default 27 bytes
+  - Returns `OK` immediately if the request was initiated, `ERROR` if the connection does not exist, or `ERROR: data length extension not supported` if DLE is not supported by the hardware (check `AT I dle_supported` to verify support, or `AT I max_dle` to see the maximum supported value)
+  - DLE request is asynchronous; the actual negotiated data length is the **minimum** of what both devices support
+  - When the negotiation completes, a `DLE_CHANGED id=<slot>,tx_len=<size>,rx_len=<size>` event is sent with the negotiated data lengths
+  - DLE significantly improves throughput for data-intensive applications (e.g., VSP mode)
+  - **Note:** VSP connections automatically request DLE on connection (if supported); this command is useful for non-VSP connections
+  - Example: `AT+REQDLE id=0` requests data length extension; if the peer supports 251 bytes and your stack requests 251, you'll receive `DLE_CHANGED id=0,tx_len=251,rx_len=251`
 - `AT+REQPHY id=<slot>,phy=<1mphy|2mphy|lecoded>` - Request PHY update for an active BLE connection
 - `AT+CONPARM id=<slot>,<param>` - Get actual connection parameter value for an active BLE connection
   - `id=<slot>` - Connection slot index (mandatory)
@@ -889,6 +902,14 @@ Events about connection lifecycle, updates, and disconnect reasons.
   - `tx_phy=<phy>` - Transmit PHY: `1mphy` (1 Mbps), `2mphy` (2 Mbps), or `lecoded` (Coded PHY)
   - `rx_phy=<phy>` - Receive PHY: `1mphy` (1 Mbps), `2mphy` (2 Mbps), or `lecoded` (Coded PHY)
   - Example: `PHY_CHANGED id=0,tx_phy=2mphy,rx_phy=2mphy` - PHY updated to 2 Mbps for both transmit and receive
+- `DLE_CHANGED id=<slot>,tx_len=<size>,rx_len=<size>` - Sent when Data Length Extension (DLE) negotiation completes successfully
+  - `id=<slot>` - Connection slot index
+  - `tx_len=<size>` - Negotiated TX data length in bytes (typically 27-251)
+  - `rx_len=<size>` - Negotiated RX data length in bytes (typically 27-251)
+  - The negotiated data length is the **minimum** of what both devices support
+  - This event is suppressed for VSP connections (only shown for non-VSP connections)
+  - The actual data length can also be queried using `AT+CONPARM id=<slot>,data_len_tx` and `AT+CONPARM id=<slot>,data_len_rx` after the update completes
+  - Example: `DLE_CHANGED id=0,tx_len=251,rx_len=251` - Data length updated to maximum (251 bytes) for both transmit and receive
 - `Could not initiate connection to <addr> (id=<slot> err=<errorcode>)` - Sent when `bt_conn_le_create()` fails immediately
 - `Could not connect to <addr> (id=<slot> err=<errorcode>)` - Sent when the controller reports a failed connection attempt
 
