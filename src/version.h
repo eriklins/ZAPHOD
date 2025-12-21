@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Erik
+ * Copyright (c) 2025 Erik Lins
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -8,7 +8,7 @@
 #define VERSION_H__
 
 /* Application version - update this string to change version everywhere */
-#define ZAPHOD_VERSION "0.3.6"
+#define ZAPHOD_VERSION "0.3.7"
 
 #endif /* VERSION_H__ */
 

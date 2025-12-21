@@ -313,8 +313,10 @@ struct vsp_peripheral_ctx {
 	bool tx_notify_enabled;
 	bool tx_indicate_enabled;
 	bool indication_in_flight;
+	bool notification_in_flight;     /* Track if notification is being sent (for notify_cb) */
 	struct bt_conn *conn;           /* connection owning the subscription */
 	struct bt_gatt_indicate_params ind_params;
+	struct bt_gatt_notify_params notify_params;  /* Params for notify_cb */
 	uint8_t ind_buf[VSP_PERIPH_MAX_LEN];
 	struct gatt_server_service *svc;
 	struct gatt_server_char *tx_ch;
@@ -2922,6 +2924,7 @@ static void vsp_periph_clear_active_connection(void)
 	vsp_periph.tx_notify_enabled = false;
 	vsp_periph.tx_indicate_enabled = false;
 	vsp_periph.indication_in_flight = false;
+	vsp_periph.notification_in_flight = false;
 	vsp_periph.active = false;
 	if (vsp_periph.conn != NULL) {
 		bt_conn_unref(vsp_periph.conn);
@@ -3008,6 +3011,45 @@ static void vsp_periph_ind_cb(struct bt_conn *conn, struct bt_gatt_indicate_para
 	if (vsp_periph.pending_offset < vsp_periph.pending_len) {
 		k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
 	}
+}
+
+/* Callback for notification sent (called when notification is transmitted over air) */
+/* Note: bt_gatt_notify_params.func uses bt_gatt_complete_func_t signature: void (*)(struct bt_conn *, void *) */
+static void vsp_periph_notify_cb(struct bt_conn *conn, void *user_data)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(user_data);
+	vsp_periph.notification_in_flight = false;
+	
+	/* Compact buffer first to maximize available space before reading more UART data */
+	/* This matches the behavior of the indication callback for consistent performance */
+	if (vsp_periph.pending_offset > 0 && vsp_periph.pending_offset < vsp_periph.pending_len) {
+		size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
+		memmove(vsp_periph.pending_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], remaining);
+		vsp_periph.pending_len = remaining;
+		vsp_periph.pending_offset = 0;
+	} else if (vsp_periph.pending_offset >= vsp_periph.pending_len) {
+		/* All data was sent - reset buffer */
+		vsp_periph.pending_len = 0;
+		vsp_periph.pending_offset = 0;
+	}
+	
+	/* Read all available UART data that may have arrived while we were sending notification */
+	/* This ensures we don't miss data that arrived during the notification operation */
+	/* Keep reading until ring buffer is empty or our buffer is full */
+	while (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
+		size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
+		size_t new_data = at_uart_get_raw_bytes(
+			&vsp_periph.pending_buf[vsp_periph.pending_len], available);
+		if (new_data == 0) {
+			/* No more data available in ring buffer */
+			break;
+		}
+		vsp_periph.pending_len += new_data;
+	}
+	
+	/* Trigger work handler to continue processing UART data */
+	k_work_schedule(&vsp_periph.uart_work, K_NO_WAIT);
 }
 
 static ssize_t vsp_periph_rx_write_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -3227,25 +3269,46 @@ static void vsp_periph_uart_forward_handler(struct k_work *work)
 		/* On error, drop the data to avoid blocking */
 	}
 
-	/* Notifications */
+	/* Notifications with callback for flow control */
 	if (vsp_periph.tx_notify_enabled && !vsp_periph.tx_indicate_enabled) {
-		while (vsp_periph.pending_offset < vsp_periph.pending_len) {
+		/* Only send if no notification is currently in flight */
+		/* This provides flow control similar to indications, preventing queue overflow */
+		if (!vsp_periph.notification_in_flight && 
+		    vsp_periph.pending_offset < vsp_periph.pending_len) {
 			size_t remaining = vsp_periph.pending_len - vsp_periph.pending_offset;
 			/* Limit chunk size to MTU and available buffer size */
 			uint16_t max_chunk = (mtu < VSP_PERIPH_MAX_LEN) ? mtu : VSP_PERIPH_MAX_LEN;
 			uint16_t chunk_len = (remaining > max_chunk) ? max_chunk : (uint16_t)remaining;
 			
-			/* Copy data to safe buffer before calling bt_gatt_notify */
-			/* This is necessary because bt_gatt_notify may not copy the data immediately,
+			/* Copy data to safe buffer before calling bt_gatt_notify_cb */
+			/* This is necessary because bt_gatt_notify_cb may not copy the data immediately,
 			 * and the pending_buf might be overwritten with new UART data */
 			memcpy(vsp_periph.ind_buf, &vsp_periph.pending_buf[vsp_periph.pending_offset], chunk_len);
 			
-			int err = bt_gatt_notify(vsp_periph.conn, vsp_periph.tx_attr,
-						 vsp_periph.ind_buf, chunk_len);
-			if (err != 0) {
-				break;
+			memset(&vsp_periph.notify_params, 0, sizeof(vsp_periph.notify_params));
+			vsp_periph.notify_params.attr = vsp_periph.tx_attr;
+			vsp_periph.notify_params.data = vsp_periph.ind_buf;
+			vsp_periph.notify_params.len = chunk_len;
+			vsp_periph.notify_params.func = vsp_periph_notify_cb;
+			
+			int err = bt_gatt_notify_cb(vsp_periph.conn, &vsp_periph.notify_params);
+			if (err == 0) {
+				vsp_periph.notification_in_flight = true;
+				vsp_periph.pending_offset += chunk_len;
+				
+				/* After sending notification, try to read more UART data if there's space */
+				/* This prevents the UART ring buffer from filling up while waiting for notification callback */
+				while (vsp_periph.pending_len < sizeof(vsp_periph.pending_buf)) {
+					size_t available = sizeof(vsp_periph.pending_buf) - vsp_periph.pending_len;
+					size_t new_data = at_uart_get_raw_bytes(
+						&vsp_periph.pending_buf[vsp_periph.pending_len], available);
+					if (new_data == 0) {
+						break;
+					}
+					vsp_periph.pending_len += new_data;
+				}
 			}
-			vsp_periph.pending_offset += chunk_len;
+			/* On error, drop the data to avoid blocking */
 		}
 	}
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Erik
+ * Copyright (c) 2025 Erik Lins
  *
  * SPDX-License-Identifier: Apache-2.0
  */

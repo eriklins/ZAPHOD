@@ -233,3 +233,50 @@ else
     echo "Note: PDF generation skipped (pandoc or xelatex not available)"
 fi
 
+# Create ZIP file with PDFs and hex files (only if not in PDF-only mode)
+if [ "$PDF_ONLY" = false ]; then
+    if command -v zip >/dev/null 2>&1; then
+        ZIP_NAME="ZAPHOD_v${VERSION}.zip"
+        cd "$PROJECT_ROOT"
+        
+        # Remove existing ZIP if it exists
+        if [ -f "$ZIP_NAME" ]; then
+            rm "$ZIP_NAME"
+        fi
+        
+        # Collect files to add to ZIP
+        FILES_TO_ZIP=()
+        
+        # Add PDFs if they exist
+        if [ -f "ZAPHOD_Ref_Manual_v${VERSION}.pdf" ]; then
+            FILES_TO_ZIP+=("ZAPHOD_Ref_Manual_v${VERSION}.pdf")
+        fi
+        if [ -f "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
+            FILES_TO_ZIP+=("ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf")
+        fi
+        
+        # Add all hex files
+        for hex_file in zaphod_v*.hex; do
+            if [ -f "$hex_file" ]; then
+                FILES_TO_ZIP+=("$hex_file")
+            fi
+        done
+        
+        # Create ZIP if we have files to add
+        if [ ${#FILES_TO_ZIP[@]} -gt 0 ]; then
+            echo "Creating ZIP file: $ZIP_NAME"
+            zip -q "$ZIP_NAME" "${FILES_TO_ZIP[@]}"
+            if [ -f "$ZIP_NAME" ]; then
+                echo "  -> Created $ZIP_NAME with ${#FILES_TO_ZIP[@]} file(s)"
+                echo ""
+            else
+                echo "Warning: ZIP file creation may have failed"
+            fi
+        else
+            echo "Note: No files to include in ZIP (no PDFs or hex files found)"
+        fi
+    else
+        echo "Note: ZIP creation skipped (zip command not available)"
+    fi
+fi
+
