@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.4.1, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.4.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 # Table of Contents
 

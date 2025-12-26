@@ -1,5 +1,5 @@
 # Copyright (c) 2025 Erik
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 description: |
   ZAPHOD UART RTS/CTS pin configuration node
