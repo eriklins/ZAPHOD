@@ -229,15 +229,38 @@ Key Kconfig options in `prj.conf`:
 
 ## Prerequisites
 
-Tools and environment needed before building/flashing ZAPHOD.
+High-level requirements for building and flashing ZAPHOD. See the **Prerequisites** subsection under [Build](#build) for detailed setup instructions.
 
-- Zephyr RTOS development environment
+- Zephyr RTOS development environment (upstream Zephyr 4.3.99 recommended)
+- Nordic nRF Connect SDK (NCS) version 3.1.1 (for NFC-enabled builds)
 - West tool
 - Python virtual environment (if using venv)
 
 ## Build
 
 Commands and options to configure and compile the firmware for supported boards.
+
+### Prerequisites
+
+Before building ZAPHOD, ensure you have the following installed and configured:
+
+- **Zephyr RTOS**: Version 4.3.99 (upstream Zephyr, not from NCS)
+  - This project uses upstream Zephyr RTOS, not the Zephyr version bundled with Nordic nRF Connect SDK (NCS)
+  - Follow the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html) to set up your Zephyr development environment
+  - Ensure `west` tool is installed and configured
+  - Python virtual environment (if using venv)
+
+- **Nordic nRF Connect SDK (NCS)**: Version 3.1.1 (nrfxlib only)
+  - **Note**: NCS is only used for the nrfxlib NFC library, not for Zephyr itself
+  - Required for NFC-enabled builds (BL54L15 DVK, BL653 DVK, BL654 DVK)
+  - Install NCS 3.1.1 to `/opt/nordic/ncs/v3.1.1` (or set `NRF_NCS_BASE` environment variable to your installation path)
+  - The project references `$NRF_NCS_BASE/nrfxlib` for NFC Type 2 Tag support on nRF5x devices
+  - The project defaults to NCS 3.1.1 to avoid compatibility issues with newer versions
+  - Note: NCS 3.2.0 and later may have regressions in nrfxlib; stick with 3.1.1 for reliable builds
+
+- **Hardware-specific tools** (for flashing):
+  - For most boards: `west flash` (requires J-Link or compatible debugger)
+  - For BL654 USB dongle: `nrfutil` with `nrf5sdk-tools` command installed
 
 **Quick Build (All Boards):** Use the `build_all.sh` script to build for all supported boards at once:
 ```bash
@@ -248,7 +271,7 @@ This will build hex files for all boards and generate PDF documentation. Use `./
 
 **Manual Build (Individual Boards):**
 
-For NFC-enabled builds (e.g. BL54L15 DVK, BL653 DVK, BL654 DVK), you must point Zephyr to Nordic's nrfxlib NFC module before building:
+For NFC-enabled builds (e.g. BL54L15 DVK, BL653 DVK, BL654 DVK), you must point the build system to Nordic's nrfxlib NFC module from NCS before building:
 
 ```bash
 export NRF_NCS_BASE=/opt/nordic/ncs/v3.1.1
