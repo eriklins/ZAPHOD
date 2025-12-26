@@ -2,7 +2,7 @@ local function rgb_to_fraction(r, g, b)
   return string.format("%.3f,%.3f,%.3f", r/255, g/255, b/255)
 end
 
-local myblue = rgb_to_fraction(0, 51, 102)
+local myblue = rgb_to_fraction(0,102,204)
 
 local function escape_latex(str)
   str = str:gsub("\\", "\\textbackslash{}")

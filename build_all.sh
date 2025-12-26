@@ -3,7 +3,7 @@
 # Build script for ZAPHOD - builds for all supported boards and copies hex files
 # Can be run from either the zephyrproject root or the ZAPHOD project folder
 # Usage: ./build_all.sh [--pdf-only] (from project folder) or ./myprojects/ZAPHOD/build_all.sh [--pdf-only] (from zephyr root)
-#   --pdf-only: Skip building hex files and only generate PDF from README.md
+#   --pdf-only: Skip building hex files and only generate PDF from doc/Ref_Manual.md
 
 set -e  # Exit on error
 
@@ -69,6 +69,7 @@ cd "$ZEPHYR_ROOT"
 HEX_SOURCE="build/zephyr/zephyr.hex"
 PROJECT_ROOT="$ZEPHYR_ROOT/$PROJECT_DIR"
 README_FILE="${PROJECT_ROOT}/README.md"
+REF_MANUAL_FILE="${PROJECT_ROOT}/doc/Ref_Manual.md"
 QSG_FILE="${PROJECT_ROOT}/doc/QSG.md"
 
 # Configure Nordic nrfxlib NFC module path for NFC-enabled builds.
@@ -91,6 +92,18 @@ if [ -f "$README_FILE" ]; then
         sed -i -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$README_FILE"
     fi
     echo "Updated README.md version to ${VERSION}"
+fi
+
+# Update Ref_Manual.md version if it exists
+if [ -f "$REF_MANUAL_FILE" ]; then
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        # macOS - use -E for extended regex
+        sed -i '' -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$REF_MANUAL_FILE"
+    else
+        # Linux
+        sed -i -E "s/^Version: [0-9]+\.[0-9]+\.[0-9]+/Version: ${VERSION}/" "$REF_MANUAL_FILE"
+    fi
+    echo "Updated Ref_Manual.md version to ${VERSION}"
 fi
 
 # Update QSG.md version if it exists
@@ -171,7 +184,7 @@ else
     echo ""
 fi
 
-# Generate PDFs from README.md and QSG.md if pandoc is available
+# Generate PDFs from doc/Ref_Manual.md and doc/QSG.md if pandoc is available
 if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
     LUA_FILTER="${PROJECT_ROOT}/doc/color-inline-code.lua"
     HEADER_FILE="${PROJECT_ROOT}/doc/pandoc-header.tex"
@@ -179,10 +192,10 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
     
     cd "$PROJECT_ROOT"
     
-    # Generate Reference Manual PDF from README.md
-    if [ -f "$README_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
+    # Generate Reference Manual PDF from doc/Ref_Manual.md
+    if [ -f "$REF_MANUAL_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
         echo "Generating PDF reference manual..."
-        pandoc README.md -o "ZAPHOD_Ref_Manual_v${VERSION}.pdf" \
+        pandoc doc/Ref_Manual.md -o "ZAPHOD_Ref_Manual_v${VERSION}.pdf" \
             --pdf-engine=xelatex \
             --lua-filter=doc/color-inline-code.lua \
             -H doc/pandoc-header.tex \
