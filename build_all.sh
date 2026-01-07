@@ -146,6 +146,7 @@ fi
 # Array of board names (as used in west build command)
 BOARDS=(
     "bl54l15_dvk/nrf54l15/cpuapp"
+    "bl5340_dvk/nrf5340/cpuapp"
     "bl652_dvk"
     "bl653_dvk"
     "bl654_dvk"

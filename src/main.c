@@ -919,20 +919,30 @@ static void at_process_command(const char *cmd)
 
 		if (strcmp(key_buf, "ble_mac") == 0) {
 			char mac_str[13];
-			uint32_t addr0 = NRF_FICR->DEVICEADDR[0];
-			uint32_t addr1 = NRF_FICR->DEVICEADDR[1];
+			bt_addr_le_t addrs[1];
+			size_t count = 1;
 
-			/* Force address type bits to '11' for public/static display */
-			addr1 |= (3u << 14);
+			/* Read static address using Zephyr API (works on all targets, including nRF5340)
+			 * bt_id_get() retrieves the identity address(es), which includes the static address
+			 */
+			bt_id_get(addrs, &count);
 
-			/* Format MAC address as XXXXXXXXXXXX (no colons) */
+			if (count == 0) {
+				at_uart_send_line("ERROR");
+				return;
+			}
+
+			/* Format MAC address as XXXXXXXXXXXX (no colons)
+			 * bt_addr_le_t stores address in little-endian format (val[0] is LSB, val[5] is MSB)
+			 * Display in standard order (MSB first): val[5] val[4] val[3] val[2] val[1] val[0]
+			 */
 			snprintf(mac_str, sizeof(mac_str), "%02X%02X%02X%02X%02X%02X",
-				 (uint8_t)(addr1 >> 8),
-				 (uint8_t)(addr1 >> 0),
-				 (uint8_t)(addr0 >> 24),
-				 (uint8_t)(addr0 >> 16),
-				 (uint8_t)(addr0 >> 8),
-				 (uint8_t)(addr0 >> 0));
+				 addrs[0].a.val[5],
+				 addrs[0].a.val[4],
+				 addrs[0].a.val[3],
+				 addrs[0].a.val[2],
+				 addrs[0].a.val[1],
+				 addrs[0].a.val[0]);
 			at_uart_send_line(mac_str);
 			return;
 		}
@@ -2041,7 +2051,7 @@ static void at_process_command(const char *cmd)
 				}
 
 				phy_overridden = true;
-				param_str = value_end;
+					param_str = value_end;
 			} else if (strncasecmp_local(param_str, "fmt=", 4) == 0) {
 				param_str += 4;
 
@@ -2800,10 +2810,10 @@ static void at_process_command(const char *cmd)
 				at_uart_send_line("ERROR1");
 				return;
 			}
-			} else {
-				at_uart_send_line("ERROR");
-				return;
-			}
+		} else {
+			at_uart_send_line("ERROR");
+			return;
+		}
 
 		/* Require space before parameters */
 		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
@@ -2862,7 +2872,7 @@ static void at_process_command(const char *cmd)
 			/* Parse int= parameter */
 			else if (strncasecmp_local(param_str, "int=", 4) == 0) {
 				param_str += 4;
-				char *endptr;
+		char *endptr;
 				unsigned long val = strtoul(param_str, &endptr, 10);
 				if (endptr == param_str || val == 0 || val > UINT32_MAX ||
 				    (*endptr != '\0' && *endptr != ',' &&
@@ -3063,17 +3073,17 @@ static void at_process_command(const char *cmd)
 
 		/* Validate required parameters */
 		if (!has_index || data_str == NULL) {
-			at_uart_send_line("ERROR");
-			return;
-		}
+					at_uart_send_line("ERROR");
+					return;
+				}
 
 		/* Call BLE function to change element */
 		const char *fmt = (data_str != NULL && data_str[0] == '"') ? "asc" : "hex";
 		int err = at_ble_adv_change(is_scan_response, index, fmt, data_str);
 		if (err != 0) {
-			at_uart_send_line("ERROR");
-			return;
-		}
+					at_uart_send_line("ERROR");
+					return;
+				}
 
 		at_uart_send_line("OK");
 		return;
@@ -3083,12 +3093,12 @@ static void at_process_command(const char *cmd)
 	if (strcmp(normalized, "AT+ADVSTOP") == 0) {
 		int err = at_ble_adv_stop();
 		if (err != 0) {
-			at_uart_send_line("ERROR");
+					at_uart_send_line("ERROR");
 		} else {
 			at_uart_send_line("OK");
 		}
-		return;
-	}
+					return;
+				}
 
 	/* Check for AT+ADVRESTART (stop and restart advertising with previous parameters) */
 	if (strcmp(normalized, "AT+ADVRESTART") == 0) {
@@ -3109,7 +3119,7 @@ static void at_process_command(const char *cmd)
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
 		    (param_str[1] == 'T' || param_str[1] == 't')) {
 			param_str += 2;
-		}
+			}
 		/* Skip spaces after "AT" */
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
@@ -3202,7 +3212,7 @@ static void at_process_command(const char *cmd)
 
 		at_uart_send_line("OK");
 		return;
-	}
+					}
 
 	/* Check for AT+ADVLOAD (load advertisement/scan response data from non-volatile storage) */
 	if (strncmp(normalized, "AT+ADVLOAD", 10) == 0) {
@@ -3314,8 +3324,8 @@ static void at_process_command(const char *cmd)
 		/* Skip "AT" (case insensitive) */
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
 		    (param_str[1] == 'T' || param_str[1] == 't')) {
-			param_str += 2;
-		}
+					param_str += 2;
+				}
 		/* Skip spaces after "AT" */
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
@@ -3384,7 +3394,7 @@ static void at_process_command(const char *cmd)
 				if (*param_str != '\0') {
 					at_uart_send_line("ERROR");
 					return;
-				}
+			}
 			} else {
 				at_uart_send_line("ERROR");
 				return;
@@ -3697,24 +3707,24 @@ static void at_process_command(const char *cmd)
 		}
 
 		/* Parse name parameter (quoted string = ASCII, unquoted = hex) */
-		const char *name_start = param_str;
-		const char *name_end = param_str;
+				const char *name_start = param_str;
+				const char *name_end = param_str;
 		bool fmt_ascii = false;
-		
+
 		if (*name_start == '"') {
 			/* Quoted string (ASCII format) */
-			name_start++; /* Skip opening quote */
-			name_end = strchr(name_start, '"');
-			if (name_end == NULL) {
-				at_uart_send_line("ERROR");
-				return;
-			}
+					name_start++; /* Skip opening quote */
+					name_end = strchr(name_start, '"');
+					if (name_end == NULL) {
+						at_uart_send_line("ERROR");
+						return;
+					}
 			fmt_ascii = true;
-		} else {
+				} else {
 			/* Hex string - find end (whitespace or end of string) */
 			while (*name_end != '\0' && !isspace((unsigned char)*name_end)) {
-				name_end++;
-			}
+						name_end++;
+					}
 			fmt_ascii = false;
 		}
 
@@ -3731,11 +3741,11 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		size_t name_len = name_end - name_start;
+				size_t name_len = name_end - name_start;
 		if (name_len == 0) {
-			at_uart_send_line("ERROR");
-			return;
-		}
+					at_uart_send_line("ERROR");
+					return;
+				}
 
 		/* Allocate buffer for name string */
 		char name_buf[256]; /* Sufficient for device name */
@@ -3743,15 +3753,15 @@ static void at_process_command(const char *cmd)
 			at_uart_send_line("ERROR");
 			return;
 		}
-		memcpy(name_buf, name_start, name_len);
-		name_buf[name_len] = '\0';
+				memcpy(name_buf, name_start, name_len);
+				name_buf[name_len] = '\0';
 
 		/* Set device name */
 		int err = at_ble_set_device_name(name_buf, fmt_ascii);
 		if (err != 0) {
-			at_uart_send_line("ERROR");
-			return;
-		}
+					at_uart_send_line("ERROR");
+					return;
+				}
 
 		at_uart_send_line("OK");
 		return;
@@ -3765,7 +3775,7 @@ static void at_process_command(const char *cmd)
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
 		    (param_str[1] == 'T' || param_str[1] == 't')) {
 			param_str += 2;
-		}
+			}
 		/* Skip spaces after "AT" */
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
@@ -3846,7 +3856,7 @@ static void at_process_command(const char *cmd)
 		if (!has_svc || !has_char || !has_data || data_str == NULL) {
 			at_uart_send_line("ERROR");
 			return;
-		}
+				}
 
 		/* Infer format from leading quote */
 		if (data_str[0] == '"') {
@@ -3858,12 +3868,12 @@ static void at_process_command(const char *cmd)
 		/* Update characteristic value */
 		int ret = at_ble_gatts_update_char(svc_idx, char_idx, data_str, fmt_ascii);
 		if (ret < 0) {
-			at_uart_send_line("ERROR");
+					at_uart_send_line("ERROR");
 			return;
 		}
 		at_uart_send_line("OK");
-		return;
-	}
+					return;
+				}
 
 	/* Check for AT+CONNECTX (disconnect from current connection) */
 	if (strncmp(normalized, "AT+CONNECTX", 11) == 0) {
@@ -3875,7 +3885,7 @@ static void at_process_command(const char *cmd)
 		if ((param_str[0] == 'A' || param_str[0] == 'a') &&
 		    (param_str[1] == 'T' || param_str[1] == 't')) {
 			param_str += 2;
-		}
+				}
 
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
@@ -3889,15 +3899,15 @@ static void at_process_command(const char *cmd)
 				at_uart_send_line("ERROR");
 				return;
 			}
-		} else {
-			at_uart_send_line("ERROR");
-			return;
-		}
+				} else {
+					at_uart_send_line("ERROR");
+					return;
+				}
 
 		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
-			at_uart_send_line("ERROR");
-			return;
-		}
+					at_uart_send_line("ERROR");
+					return;
+				}
 
 		while (*param_str == ' ' || *param_str == '\t') {
 			param_str++;
@@ -3945,7 +3955,7 @@ static void at_process_command(const char *cmd)
 			return;
 		}
 
-		at_uart_send_line("OK");
+			at_uart_send_line("OK");
 		return;
 	}
 
@@ -3969,14 +3979,14 @@ static void at_process_command(const char *cmd)
 			param_str++;
 			if (strncasecmp_local(param_str, "REQDLE", 6) == 0) {
 				param_str += 6;
-			} else {
-				at_uart_send_line("ERROR");
-				return;
-			}
 		} else {
 			at_uart_send_line("ERROR");
-			return;
+				return;
 		}
+		} else {
+			at_uart_send_line("ERROR");
+		return;
+	}
 
 		if (*param_str != '\0' && *param_str != ' ' && *param_str != '\t') {
 			at_uart_send_line("ERROR");
@@ -6290,7 +6300,7 @@ int main(void)
 
 	/* Register callback for received command lines */
 	ret = at_uart_register_callback(at_command_callback);
-	if (ret < 0) {
+		if (ret < 0) {
 		printk("Failed to register AT UART callback (%d)\n", ret);
 		return ret;
 	}

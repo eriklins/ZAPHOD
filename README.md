@@ -11,6 +11,7 @@ Version: 0.4.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/ve
 - [Hardware](#hardware)
   - [Tested Platforms and Boards](#tested-platforms-and-boards)
      - [Ezurio BL54L15 DVK](#ezurio-bl54l15-dvk)
+     - [Ezurio BL5340 DVK](#ezurio-bl5340-dvk)
      - [Ezurio BL652 DVK](#ezurio-bl652-dvk)
      - [Ezurio BL653 DVK](#ezurio-bl653-dvk)
      - [Ezurio BL654 DVK](#ezurio-bl654-dvk)
@@ -162,6 +163,24 @@ Nordic nRF52840-based USB dongle; supports coded/2M PHY with USB CDC ACM interfa
   - Product: "ZAPHOD USB CDC ACM"
 - **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
 - **Note**: This board uses USB CDC ACM for the AT command interface instead of hardware UART. The USB device enumerates automatically when connected to a host, and DCD/DSR signals are automatically managed.
+
+### Ezurio BL5340 DVK
+
+Nordic nRF5340-based DVK; dual-core architecture with application and network cores, supports coded/2M PHY and extended advertising.
+
+- **Board**: Ezurio BL5340 DVK (bl5340_dvk)
+- **Hex file name**: `zaphod_vX.Y.Z_bl5340_dvk.hex`
+- **SoC**: Nordic nRF5340 (Application MCU - cpuapp)
+- **UART**: UART0
+  - **TX**: P0.20
+  - **RX**: P0.22
+  - **RTS**: P0.19
+  - **CTS**: P0.21
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART)
+- **Limits**: 8 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: High-end dual-core board with 256 KB RAM. Console/logging moved to UART1. NFC Type 2 Tag support enabled.
+- **Dual-Core Architecture**: Requires separate builds for application core (cpuapp) and network core (cpunet). See [Building](#build) section for details.
 
 # Project Structure
 
@@ -318,6 +337,27 @@ cd /path/to/zephyrproject
 source .venv/bin/activate  # If using venv
 west build -p always -b bl654_usb myprojects/ZAPHOD
 ```
+
+**For BL5340 DVK (Dual-Core Build):**
+
+The BL5340 DVK uses a dual-core architecture. You need to build both the application core and the network core separately.
+
+1. **Build the network core (Bluetooth controller)** using the standard hci_ipc sample:
+   ```bash
+   cd /path/to/zephyrproject
+   source .venv/bin/activate  # If using venv
+   west build -p always -b nrf5340dk/nrf5340/cpunet zephyr/samples/bluetooth/hci_ipc \
+     -- -DCONF_FILE=$(pwd)/myprojects/ZAPHOD/configs/nrf5340_cpunet_zaphod-bt_ll_sw_split.conf
+   ```
+
+2. **Build the application core (ZAPHOD)**:
+   ```bash
+   cd /path/to/zephyrproject
+   source .venv/bin/activate  # If using venv
+   west build -p always -b bl5340_dvk/nrf5340/cpuapp myprojects/ZAPHOD
+   ```
+
+**Note**: The network core configuration file (`configs/nrf5340_cpunet_zaphod-bt_ll_sw_split.conf`) is included in the ZAPHOD project and is optimized for RAM constraints while maintaining full ZAPHOD functionality.
 
 ## Flash
 
