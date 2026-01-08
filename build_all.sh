@@ -147,6 +147,7 @@ fi
 BOARDS=(
     "bl54l15_dvk/nrf54l15/cpuapp"
     "bl54l15_dvk/nrf54l10/cpuapp"
+    "bl54l15u_dvk/nrf54l15/cpuapp"
     "bl5340_dvk/nrf5340/cpuapp"
     "bl652_dvk"
     "bl653_dvk"
@@ -162,6 +163,8 @@ get_board_name() {
         echo "bl54l15_dvk_nrf54l15"
     elif [[ "$board" == "bl54l15_dvk/nrf54l10/cpuapp" ]]; then
         echo "bl54l15_dvk_nrf54l10"
+    elif [[ "$board" == "bl54l15u_dvk/nrf54l15/cpuapp" ]]; then
+        echo "bl54l15u_dvk_nrf54l15"
     elif [[ "$board" == *"/"* ]]; then
         # For other multi-part board names, use first part
         echo "${board%%/*}"

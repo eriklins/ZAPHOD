@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.5.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.5.3, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 # Table of Contents
 
@@ -117,6 +117,23 @@ Nordic nRF54L10-based DVK; supports coded/2M PHY and extended advertising.
 - **Limits**: 8 conn, 16 svc, 48 chars, 48 descs, 8 subs
 - **Note**: Mid-range variant with 192 KB RAM (reduced connection limit compared to nRF54L15 variant)
 
+### Ezurio BL54L15u DVK
+
+Nordic nRF54L15-based DVK (USB variant); supports coded/2M PHY and extended advertising.
+
+- **Board**: Ezurio BL54L15u DVK (bl54l15u_dvk/nrf54l15/cpuapp)
+- **Hex file name**: `zaphod_vX.Y.Z_bl54l15u_dvk_nrf54l15.hex`
+- **SoC**: Nordic nRF54L15 (Application MCU)
+- **UART**: UART0 (mapped to UART30 in devicetree)
+  - **TX**: P0.00 (pin 17)
+  - **RX**: P0.01 (pin 18)
+  - **RTS**: P0.02 (pin 19)
+  - **CTS**: P0.03 (pin 36)
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART)
+- **Limits**: 12 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: High-end variant with 256 KB RAM (full SRAM reclaimed from RISC-V core)
+
 ### Ezurio BL652 DVK
 
 Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
@@ -209,6 +226,8 @@ ZAPHOD/
 │   ├── bl54l15_dvk_nrf54l15_cpuapp.overlay    # Devicetree overlay for BL54L15 DVK (nRF54L15)
 │   ├── bl54l15_dvk_nrf54l10_cpuapp.conf       # Board config for BL54L15 DVK (nRF54L10)
 │   ├── bl54l15_dvk_nrf54l10_cpuapp.overlay    # Devicetree overlay for BL54L15 DVK (nRF54L10)
+│   ├── bl54l15u_dvk_nrf54l15_cpuapp.conf      # Board config for BL54L15u DVK (nRF54L15)
+│   ├── bl54l15u_dvk_nrf54l15_cpuapp.overlay   # Devicetree overlay for BL54L15u DVK (nRF54L15)
 │   ├── bl5340_dvk_nrf5340_cpuapp.conf         # Board config for BL5340 DVK (application core)
 │   ├── bl5340_dvk_nrf5340_cpuapp.overlay      # Devicetree overlay for BL5340 DVK (application core)
 │   ├── bl652_dvk_nrf52832.conf                # Board config for BL652 DVK
@@ -336,6 +355,14 @@ west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
 cd /path/to/zephyrproject
 source .venv/bin/activate  # If using venv
 west build -p always -b bl54l15_dvk/nrf54l10/cpuapp myprojects/ZAPHOD
+```
+
+**For BL54L15u DVK:**
+
+```bash
+cd /path/to/zephyrproject
+source .venv/bin/activate  # If using venv
+west build -p always -b bl54l15u_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
 ```
 
 **For BL652 DVK:**
