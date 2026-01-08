@@ -186,10 +186,46 @@ else
         board_name=$(get_board_name "$board")
         echo "Building for $board_name..."
         
-        # Clean and build (we're already in zephyr root)
-        west build -p always -b "$board" "$PROJECT_DIR"
+        # Special handling for bl5340_dvk dual-core architecture
+        if [ "$board" = "bl5340_dvk/nrf5340/cpuapp" ]; then
+            # Build network core first (using nrf5340dk/nrf5340/cpunet with hci_ipc sample)
+            echo "  Building network core (cpunet)..."
+            HCI_IPC_DIR="myprojects/hci_ipc"
+            CPUNET_CONFIG="${PROJECT_ROOT}/configs/nrf5340_cpunet_zaphod-bt_ll_sw_split.conf"
+            
+            if [ ! -d "$HCI_IPC_DIR" ]; then
+                echo "Error: hci_ipc sample not found at $HCI_IPC_DIR"
+                echo "Please ensure the hci_ipc sample is available in the workspace."
+                continue
+            fi
+            
+            if [ ! -f "$CPUNET_CONFIG" ]; then
+                echo "Error: Network core config not found at $CPUNET_CONFIG"
+                continue
+            fi
+            
+            # Build network core (use absolute path for CONF_FILE)
+            west build -p -b nrf5340dk/nrf5340/cpunet "$HCI_IPC_DIR" -- -DCONF_FILE="$CPUNET_CONFIG"
+            
+            # Copy network core hex file
+            CPUNET_HEX="build/zephyr/zephyr.hex"
+            if [ -f "$CPUNET_HEX" ]; then
+                dest_file_cpunet="${PROJECT_ROOT}/zaphod_v${VERSION}_${board_name}_cpunet.hex"
+                cp "$CPUNET_HEX" "$dest_file_cpunet"
+                echo "  -> Copied network core hex to $dest_file_cpunet"
+            else
+                echo "Warning: Network core hex file not found at $CPUNET_HEX"
+            fi
+            
+            # Build application core
+            echo "  Building application core (cpuapp)..."
+            west build -p always -b "$board" "$PROJECT_DIR"
+        else
+            # Standard single-core build
+            west build -p always -b "$board" "$PROJECT_DIR"
+        fi
         
-        # Check if hex file exists
+        # Check if hex file exists (for application core or single-core boards)
         if [ ! -f "$HEX_SOURCE" ]; then
             echo "Warning: Hex file not found at $HEX_SOURCE for $board_name"
             continue

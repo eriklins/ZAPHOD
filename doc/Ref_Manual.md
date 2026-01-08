@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.4.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.5.1, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 **Quick Start Guide**: See the [ZAPHOD Quick Start Guide](https://github.com/eriklins/ZAPHOD/blob/main/doc/QSG.md) for a comprehensive introduction with command sequences for common use-cases.
 
@@ -536,7 +536,6 @@ Build, save, load, and start/stop legacy (1M) advertising with optional scan res
   - Uses the advertisement and scan response data previously composed with `AT+ADVADD`
   - If no advertisement data has been added, advertising will start with empty data
   - Example: `AT+ADVSTART type=ADV_IND,int=100` starts connectable undirected advertising with 100ms interval on 1M PHY
-  - Example: `AT+ADVSTART type=ADV_NONCONN_IND,int=500,phy=lecoded` starts non-connectable advertising on LE Coded PHY (if supported)
 - `AT+ADVSTOP` - Stop BLE advertising
   - No parameters required
   - Returns `OK` if advertising was stopped successfully
