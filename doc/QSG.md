@@ -4,7 +4,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.5.1, Author: Erik Lins
+Version: 0.5.2, Author: Erik Lins
 
 # Overview
 

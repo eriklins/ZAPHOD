@@ -146,6 +146,7 @@ fi
 # Array of board names (as used in west build command)
 BOARDS=(
     "bl54l15_dvk/nrf54l15/cpuapp"
+    "bl54l15_dvk/nrf54l10/cpuapp"
     "bl5340_dvk/nrf5340/cpuapp"
     "bl652_dvk"
     "bl653_dvk"
@@ -156,9 +157,13 @@ BOARDS=(
 # Function to extract clean board name for filename
 get_board_name() {
     local board=$1
-    # For bl54l15_dvk/nrf54l15/cpuapp, use bl54l15_dvk
-    # For others, use as-is
-    if [[ "$board" == *"/"* ]]; then
+    # For bl54l15_dvk variants, include SoC variant to differentiate hex files
+    if [[ "$board" == "bl54l15_dvk/nrf54l15/cpuapp" ]]; then
+        echo "bl54l15_dvk_nrf54l15"
+    elif [[ "$board" == "bl54l15_dvk/nrf54l10/cpuapp" ]]; then
+        echo "bl54l15_dvk_nrf54l10"
+    elif [[ "$board" == *"/"* ]]; then
+        # For other multi-part board names, use first part
         echo "${board%%/*}"
     else
         echo "$board"
@@ -302,6 +307,31 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
     else
         echo "Warning: Quick start guide PDF generation skipped (missing required files)"
     fi
+    
+    # Generate README PDF from README.md
+    if [ -f "$README_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
+        echo "Generating PDF README..."
+        pandoc README.md -o "ZAPHOD_README_v${VERSION}.pdf" \
+            --pdf-engine=xelatex \
+            --lua-filter=doc/color-inline-code.lua \
+            -H doc/pandoc-header.tex \
+            -V mainfont="Helvetica Neue" \
+            -V monofont="Menlo" \
+            -V geometry:top=0.8in \
+            -V geometry:bottom=0.5in \
+            -V geometry:left=0.6in \
+            -V geometry:right=0.5in \
+            -V parskip=full \
+            -V linestretch=1.2
+        
+        if [ -f "ZAPHOD_README_v${VERSION}.pdf" ]; then
+            echo "  -> Generated ZAPHOD_README_v${VERSION}.pdf"
+        else
+            echo "Warning: README PDF generation may have failed"
+        fi
+    else
+        echo "Warning: README PDF generation skipped (missing required files)"
+    fi
     echo ""
 else
     echo "Note: PDF generation skipped (pandoc or xelatex not available)"
@@ -327,6 +357,9 @@ if [ "$PDF_ONLY" = false ]; then
         fi
         if [ -f "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
             FILES_TO_ZIP+=("ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf")
+        fi
+        if [ -f "ZAPHOD_README_v${VERSION}.pdf" ]; then
+            FILES_TO_ZIP+=("ZAPHOD_README_v${VERSION}.pdf")
         fi
         
         # Add all hex files

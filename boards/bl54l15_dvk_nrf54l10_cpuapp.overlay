@@ -1,0 +1,115 @@
+/*
+ * ZAPHOD — Zephyr AT Protocol for Host-to-Radio Operations & Devices
+ *
+ * BL54L15 DVK devicetree overlay (nRF54L10 variant)
+ *
+ * Board-specific devicetree configuration for Ezurio BL54L15 DVK (nRF54L10).
+ * Configures UART30 for AT commands with RTS/CTS pin definitions, moves console
+ * to UART20, and enables NFC Type 2 Tag support.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2025 Erik Lins
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/* Enable NFCT peripheral on BL54L15 DVK so that the Nordic NFC T2T
+ * library can access the hardware. The base SoC dtsi leaves NFCT
+ * disabled by default.
+ */
+
+&nfct {
+	status = "okay";
+};
+
+/ {
+	chosen {
+		/* Move console/logging to UART1 (uart20) */
+		zephyr,console = &uart20;
+		zephyr,shell-uart = &uart20;
+		zephyr,uart-mcumgr = &uart20;
+		zephyr,bt-mon-uart = &uart20;
+		zephyr,bt-c2h-uart = &uart20;
+	};
+
+	aliases {
+		uart0 = &uart30;
+		uart-0 = &uart30;
+		uart1 = &uart20;
+		uart-1 = &uart20;
+	};
+
+	/* Custom node for ZAPHOD UART RTS/CTS pin configuration */
+	zaphod_uart0: zaphod_uart0 {
+		compatible = "zaphod,uart-rts-cts";
+		rts-pin = <2>;
+		cts-pin = <3>;
+	};
+};
+
+&pinctrl {
+	uart20_default: uart20_default {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 1, 4)>,
+				<NRF_PSEL(UART_RX, 1, 5)>;
+		};
+	};
+
+	uart20_sleep: uart20_sleep {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 1, 4)>,
+				<NRF_PSEL(UART_RX, 1, 5)>;
+			low-power-enable;
+		};
+	};
+
+	uart30_default: uart30_default {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 0, 0)>,
+				<NRF_PSEL(UART_RX, 0, 1)>;
+		};
+	};
+
+	uart30_sleep: uart30_sleep {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 0, 0)>,
+				<NRF_PSEL(UART_RX, 0, 1)>;
+			low-power-enable;
+		};
+	};
+};
+
+&uart20 {
+	status = "okay";
+	current-speed = <115200>;
+	/* No hardware flow control */
+	pinctrl-0 = <&uart20_default>;
+	pinctrl-1 = <&uart20_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+&uart30 {
+	status = "okay";
+	current-speed = <115200>;
+	/* Hardware flow control disabled - RTS/CTS controlled as GPIOs */
+	pinctrl-0 = <&uart30_default>;
+	pinctrl-1 = <&uart30_sleep>;
+	pinctrl-names = "default", "sleep";
+};

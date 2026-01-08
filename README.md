@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.5.1, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.5.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 # Table of Contents
 
@@ -87,8 +87,8 @@ Boards on which ZAPHOD has been built and exercised.
 
 Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
 
-- **Board**: Ezurio BL54L15 DVK (bl54l15_dvk)
-- **Hex file name**: `zaphod_vX.Y.Z_bl54l15_dvk.hex`
+- **Board**: Ezurio BL54L15 DVK (bl54l15_dvk/nrf54l15/cpuapp)
+- **Hex file name**: `zaphod_vX.Y.Z_bl54l15_dvk_nrf54l15.hex`
 - **SoC**: Nordic nRF54L15 (Application MCU)
 - **UART**: UART0 (mapped to UART30 in devicetree)
   - **TX**: P0.00 (pin 17)
@@ -98,6 +98,24 @@ Nordic nRF54L15-based DVK; supports coded/2M PHY and extended advertising.
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
 - **Limits**: 12 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: High-end variant with 256 KB RAM
+
+### Ezurio BL54L15 DVK (nRF54L10 variant)
+
+Nordic nRF54L10-based DVK; supports coded/2M PHY and extended advertising.
+
+- **Board**: Ezurio BL54L15 DVK (bl54l15_dvk/nrf54l10/cpuapp)
+- **Hex file name**: `zaphod_vX.Y.Z_bl54l15_dvk_nrf54l10.hex`
+- **SoC**: Nordic nRF54L10 (Application MCU)
+- **UART**: UART0 (mapped to UART30 in devicetree)
+  - **TX**: P0.00 (pin 17)
+  - **RX**: P0.01 (pin 18)
+  - **RTS**: P0.02 (pin 19)
+  - **CTS**: P0.03 (pin 36)
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART)
+- **Limits**: 8 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: Mid-range variant with 192 KB RAM (reduced connection limit compared to nRF54L15 variant)
 
 ### Ezurio BL652 DVK
 
@@ -187,8 +205,12 @@ Nordic nRF5340-based DVK; dual-core architecture with application and network co
 ```
 ZAPHOD/
 ├── boards/
-│   ├── bl54l15_dvk_nrf54l15_cpuapp.conf       # Board config for BL54L15 DVK
-│   ├── bl54l15_dvk_nrf54l15_cpuapp.overlay    # Devicetree overlay for BL54L15 DVK
+│   ├── bl54l15_dvk_nrf54l15_cpuapp.conf       # Board config for BL54L15 DVK (nRF54L15)
+│   ├── bl54l15_dvk_nrf54l15_cpuapp.overlay    # Devicetree overlay for BL54L15 DVK (nRF54L15)
+│   ├── bl54l15_dvk_nrf54l10_cpuapp.conf       # Board config for BL54L15 DVK (nRF54L10)
+│   ├── bl54l15_dvk_nrf54l10_cpuapp.overlay    # Devicetree overlay for BL54L15 DVK (nRF54L10)
+│   ├── bl5340_dvk_nrf5340_cpuapp.conf         # Board config for BL5340 DVK (application core)
+│   ├── bl5340_dvk_nrf5340_cpuapp.overlay      # Devicetree overlay for BL5340 DVK (application core)
 │   ├── bl652_dvk_nrf52832.conf                # Board config for BL652 DVK
 │   ├── bl652_dvk_nrf52832.overlay             # Devicetree overlay for BL652 DVK
 │   ├── bl653_dvk_nrf52833.conf                # Board config for BL653 DVK
@@ -197,6 +219,8 @@ ZAPHOD/
 │   ├── bl654_dvk_nrf52840.overlay             # Devicetree overlay for BL654 DVK
 │   ├── bl654_usb_nrf52840.conf                # Board config for BL654 USB
 │   └── bl654_usb_nrf52840.overlay             # Devicetree overlay for BL654 USB
+├── configs/
+│   └── nrf5340_cpunet_zaphod-bt_ll_sw_split.conf  # Network core config for BL5340 DVK dual-core build
 ├── doc/
 │   ├── QSG.md                                 # Quick Start Guide
 │   ├── Ref_Manual.md                          # Reference Manual (full AT command documentation)
@@ -298,12 +322,20 @@ export ZEPHYR_EXTRA_MODULES="$NRF_NCS_BASE/nrfxlib"
 export ZEPHYR_NRFXLIB_CMAKE_DIR="$NRF_NCS_BASE/nrfxlib"
 ```
 
-**For BL54L15 DVK:**
+**For BL54L15 DVK (nRF54L15 variant):**
 
 ```bash
 cd /path/to/zephyrproject
 source .venv/bin/activate  # If using venv
 west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
+```
+
+**For BL54L15 DVK (nRF54L10 variant):**
+
+```bash
+cd /path/to/zephyrproject
+source .venv/bin/activate  # If using venv
+west build -p always -b bl54l15_dvk/nrf54l10/cpuapp myprojects/ZAPHOD
 ```
 
 **For BL652 DVK:**
@@ -364,9 +396,55 @@ The BL5340 DVK uses a dual-core architecture. You need to build both the applica
 How to program the built image onto target hardware.
 
 For most boards (BL54L15 DVK, BL652 DVK, BL653 DVK, BL654 DVK):
+
+**Option 1: Using `west flash` (after building)**
 ```bash
 west flash
 ```
+
+**Option 2: Using `nrfjprog` (for pre-built hex files)**
+
+This method is useful when flashing pre-built release hex files without rebuilding:
+```bash
+nrfjprog -f nrf52 --program zaphod_vX.Y.Z_boardname.hex --chiperase --reset
+```
+
+**Note:** Replace `X.Y.Z` with the actual version number and `boardname` with the board identifier (e.g., `bl654_dvk`, `bl653_dvk`, `bl652_dvk`). For BL54L15 DVK, use `-f nrf54` instead of `-f nrf52`:
+```bash
+nrfjprog -f nrf54 --program zaphod_vX.Y.Z_bl54l15_dvk.hex --chiperase --reset
+```
+
+### BL5340 DVK Special Flashing Instructions
+
+The BL5340 DVK uses a dual-core architecture and requires flashing both the network core and application core separately. You can use either `west flash` (after building) or `nrfjprog` (for pre-built hex files).
+
+**Option 1: Using `west flash` (after building each core)**
+
+1. **Flash the network core** (requires `--recover` to erase both cores and reset security settings):
+   ```bash
+   west flash --recover -b nrf5340dk/nrf5340/cpunet
+   ```
+
+2. **Flash the application core**:
+   ```bash
+   west flash -b bl5340_dvk/nrf5340/cpuapp
+   ```
+
+**Option 2: Using `nrfjprog` (for pre-built hex files)**
+
+This method is useful when flashing pre-built release hex files without rebuilding.
+
+1. **Flash the network core** (with `--recover` to erase both cores):
+   ```bash
+   nrfjprog -f nrf53 --coprocessor CP_NETWORK --recover --program zaphod_vX.Y.Z_bl5340_dvk_cpunet.hex
+   ```
+
+2. **Flash the application core**:
+   ```bash
+   nrfjprog -f nrf53 --program zaphod_vX.Y.Z_bl5340_dvk.hex --reset
+   ```
+
+**Note:** Replace `X.Y.Z` with the actual version number (e.g., `0.5.1`). The `--recover` flag on the network core erases both cores and resets security settings, which is recommended for first-time flashing or when the device is in an unknown state.
 
 ### BL654 USB Dongle Special Flashing Instructions
 
