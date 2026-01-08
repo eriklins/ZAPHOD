@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.5.3, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.5.4, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 **Quick Start Guide**: See the [ZAPHOD Quick Start Guide](https://github.com/eriklins/ZAPHOD/blob/main/doc/QSG.md) for a comprehensive introduction with command sequences for common use-cases.
 

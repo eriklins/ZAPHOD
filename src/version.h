@@ -33,7 +33,7 @@
 #define VERSION_H__
 
 /* Application version - update this string to change version everywhere */
-#define ZAPHOD_VERSION "0.5.3"
+#define ZAPHOD_VERSION "0.5.4"
 
 #endif /* VERSION_H__ */
 
