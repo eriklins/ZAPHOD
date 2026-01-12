@@ -11,6 +11,7 @@ Version: 0.5.4, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/ve
 - [Hardware](#hardware)
   - [Tested Platforms and Boards](#tested-platforms-and-boards)
      - [Ezurio BL54L15 DVK](#ezurio-bl54l15-dvk)
+     - [Ezurio BL54L15µ DVK](#ezurio-bl54l15u-dvk)
      - [Ezurio BL5340 DVK](#ezurio-bl5340-dvk)
      - [Ezurio BL652 DVK](#ezurio-bl652-dvk)
      - [Ezurio BL653 DVK](#ezurio-bl653-dvk)
@@ -81,7 +82,7 @@ For more examples and detailed command sequences, see the [Quick Start Guide](do
 
 ## Tested Platforms and Boards
 
-Boards on which ZAPHOD has been built and exercised.
+Boards on which ZAPHOD has been built and exercised. The DVKs have been used for implementation and testing but the pre-compiled firmware builds do not depend on any hardware components of the DVK and only use the specific UART signals for the command interface. The pre-compiled firmware can be used on a bare module as well.
 
 ### Ezurio BL54L15 DVK
 
