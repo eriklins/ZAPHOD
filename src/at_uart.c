@@ -92,7 +92,16 @@ static const struct device *const at_uart_dev = DEVICE_DT_GET_ONE(zephyr_cdc_acm
 static const struct device *const at_uart_dev = DEVICE_DT_GET(AT_UART_NODE);
 #endif
 #if !AT_UART_IS_USB_CDC_ACM
+/* GPIO device for RTS/CTS pins - support both Nordic (gpio0) and Silicon Labs (gpioa) */
+#if DT_NODE_EXISTS(DT_NODELABEL(gpioa))
+/* Silicon Labs boards use gpioa, gpiob, etc. */
+static const struct device *const at_uart_gpio_dev = DEVICE_DT_GET(DT_NODELABEL(gpioa));
+#elif DT_NODE_EXISTS(DT_NODELABEL(gpio0))
+/* Nordic boards use gpio0, gpio1, etc. */
 static const struct device *const at_uart_gpio_dev = DEVICE_DT_GET(DT_NODELABEL(gpio0));
+#else
+#error "No GPIO controller found for RTS/CTS pins"
+#endif
 #endif
 RING_BUF_DECLARE(at_uart_rx_ring, AT_UART_RX_RING_SIZE);
 RING_BUF_DECLARE(at_uart_tx_ring, AT_UART_TX_RING_SIZE);
@@ -899,7 +908,18 @@ int at_uart_apply_flow_control_setting(void)
 	}
 	
 	uart_cfg.flow_ctrl = UART_CFG_FLOW_CTRL_NONE;
+	
+	/* Disable IRQs during reconfigure (like at_uart_set_baudrate does) */
+	uart_irq_rx_disable(at_uart_dev);
+	uart_irq_tx_disable(at_uart_dev);
+	uart_irq_err_disable(at_uart_dev);
+	
 	ret = uart_configure(at_uart_dev, &uart_cfg);
+	
+	/* Re-enable RX/ERR interrupts after reconfigure (like at_uart_set_baudrate does) */
+	uart_irq_rx_enable(at_uart_dev);
+	uart_irq_err_enable(at_uart_dev);
+	
 	if (ret != 0) {
 		return ret;
 	}

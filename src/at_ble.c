@@ -703,10 +703,8 @@ static void format_gatt_props(uint8_t props, char *buf, size_t buf_len)
 		pos += snprintf(buf + pos, buf_len - pos, "%sind", first ? "" : "|");
 		first = false;
 	}
-	if (props & BT_GATT_CHRC_AUTH) {
-		pos += snprintf(buf + pos, buf_len - pos, "%sauth", first ? "" : "|");
-		first = false;
-	}
+	/* BT_GATT_CHRC_AUTH is deprecated - authentication is now handled via permissions */
+	/* Removed check for BT_GATT_CHRC_AUTH to eliminate deprecation warning */
 	if (props & BT_GATT_CHRC_EXT_PROP) {
 		pos += snprintf(buf + pos, buf_len - pos, "%sext", first ? "" : "|");
 		first = false;
@@ -6407,7 +6405,10 @@ int at_ble_get_conn_param(uint8_t slot_id, const char *param_name, char *value_s
 		snprintf(value_str, value_str_len, "%u", mtu);
 		return 0;
 	} else if (strcasecmp(param_name, "conn_int") == 0) {
-		snprintf(value_str, value_str_len, "%u", le_info->interval);
+		/* Convert from microseconds to 1.25ms units (for backward compatibility) */
+		/* interval_us is in microseconds, old interval was in units of 1.25ms */
+		uint16_t interval_units = (uint16_t)(le_info->interval_us / 1250);
+		snprintf(value_str, value_str_len, "%u", interval_units);
 		return 0;
 	} else if (strcasecmp(param_name, "slave_latency") == 0) {
 		snprintf(value_str, value_str_len, "%u", le_info->latency);

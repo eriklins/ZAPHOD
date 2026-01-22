@@ -17,12 +17,15 @@ Version: 0.5.4, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/ve
      - [Ezurio BL653 DVK](#ezurio-bl653-dvk)
      - [Ezurio BL654 DVK](#ezurio-bl654-dvk)
      - [Ezurio BL654 USB Dongle](#ezurio-bl654-usb-dongle)
+     - [Ezurio Lyra 24 DVK P20](#ezurio-lyra-24-dvk-p20)
 - [Project Structure](#project-structure)
 - [Configuration](#configuration)
 - [Building and Flashing](#building-and-flashing)
   - [Prerequisites](#prerequisites)
   - [Build](#build)
   - [Flash](#flash)
+     - [Single-Core Targets](#single-core-targets)
+     - [BL5340 DVK Special Flashing Instructions](#bl5340-dvk-special-flashing-instructions)
      - [BL654 USB Dongle Special Flashing Instructions](#bl654-usb-dongle-special-flashing-instructions)
 - [Architecture](#architecture)
   - [Interrupt-Driven UART/USB CDC ACM Reception](#interrupt-driven-uartusb-cdc-acm-reception)
@@ -218,6 +221,23 @@ Nordic nRF5340-based DVK; dual-core architecture with application and network co
 - **Note**: High-end dual-core board with 256 KB RAM. Console/logging moved to UART1. NFC Type 2 Tag support enabled.
 - **Dual-Core Architecture**: Requires separate builds for application core (cpuapp) and network core (cpunet). See [Building](#build) section for details.
 
+### Ezurio Lyra 24 DVK P20
+
+Silicon Labs EFR32BG24-based DVK; supports coded/2M PHY with high memory capacity.
+
+- **Board**: Ezurio Lyra 24 DVK P20 (lyra_24_dvk_p20)
+- **Hex file name**: `zaphod_vX.Y.Z_lyra_24_dvk_p20.hex`
+- **SoC**: Silicon Labs EFR32BG24 (EFR32MG24BxxxF1536)
+- **UART**: USART0
+  - **TX**: PA0
+  - **RX**: PA7
+  - **RTS**: PA4
+  - **CTS**: PA5
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART, RTS/CTS controlled as GPIOs)
+- **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: High-RAM board (256 KB RAM, 1536 KB flash) with Silicon Labs Bluetooth stack. Supports LE Coded PHY and 2M PHY. Console/logging moved to EUSART0 (PB1/PB2) to free USART0 for AT commands. NFC is not supported on this board.
+
 # Project Structure
 
 ```
@@ -238,7 +258,9 @@ ZAPHOD/
 │   ├── bl654_dvk_nrf52840.conf                # Board config for BL654 DVK
 │   ├── bl654_dvk_nrf52840.overlay             # Devicetree overlay for BL654 DVK
 │   ├── bl654_usb_nrf52840.conf                # Board config for BL654 USB
-│   └── bl654_usb_nrf52840.overlay             # Devicetree overlay for BL654 USB
+│   ├── bl654_usb_nrf52840.overlay             # Devicetree overlay for BL654 USB
+│   ├── lyra_24_dvk_p20.conf                   # Board config for Lyra 24 DVK P20
+│   └── lyra_24_dvk_p20.overlay                # Devicetree overlay for Lyra 24 DVK P20
 ├── configs/
 │   └── nrf5340_cpunet_zaphod-bt_ll_sw_split.conf  # Network core config for BL5340 DVK dual-core build
 ├── doc/
@@ -332,9 +354,28 @@ cd /path/to/zephyrproject/myprojects/ZAPHOD
 ```
 This will build hex files for all boards and generate PDF documentation. Use `./build_all.sh --pdf-only` to skip building and only generate PDFs.
 
-**Manual Build (Individual Boards):**
+**Manual Build (Single-Core Targets):**
 
-For NFC-enabled builds (e.g. BL54L15 DVK, BL653 DVK, BL654 DVK), you must point the build system to Nordic's nrfxlib NFC module from NCS before building:
+For single-core boards (BL54L15 DVK variants, BL652 DVK, BL653 DVK, BL654 DVK, BL654 USB, Lyra 24 DVK), use the following build command pattern:
+
+```bash
+cd /path/to/zephyrproject
+source .venv/bin/activate  # If using venv
+west build -p always -b <board_name> myprojects/ZAPHOD
+```
+
+**Board names for single-core targets:**
+
+- `bl54l15_dvk/nrf54l15/cpuapp` - BL54L15 DVK (nRF54L15 variant)
+- `bl54l15_dvk/nrf54l10/cpuapp` - BL54L15 DVK (nRF54L10 variant)
+- `bl54l15u_dvk/nrf54l15/cpuapp` - BL54L15u DVK
+- `bl652_dvk` - BL652 DVK
+- `bl653_dvk` - BL653 DVK
+- `bl654_dvk` - BL654 DVK
+- `bl654_usb` - BL654 USB Dongle
+- `lyra_24_dvk_p20` - Lyra 24 DVK P20
+
+**Note for NFC-enabled builds:** For boards with NFC support (BL54L15 DVK, BL653 DVK, BL654 DVK), you must point the build system to Nordic's nrfxlib NFC module from NCS before building:
 
 ```bash
 export NRF_NCS_BASE=/opt/nordic/ncs/v3.1.1
@@ -342,60 +383,17 @@ export ZEPHYR_EXTRA_MODULES="$NRF_NCS_BASE/nrfxlib"
 export ZEPHYR_NRFXLIB_CMAKE_DIR="$NRF_NCS_BASE/nrfxlib"
 ```
 
-**For BL54L15 DVK (nRF54L15 variant):**
+**Example build commands:**
 
 ```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
+# BL54L15 DVK (nRF54L15 variant)
 west build -p always -b bl54l15_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
-```
 
-**For BL54L15 DVK (nRF54L10 variant):**
-
-```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
-west build -p always -b bl54l15_dvk/nrf54l10/cpuapp myprojects/ZAPHOD
-```
-
-**For BL54L15u DVK:**
-
-```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
-west build -p always -b bl54l15u_dvk/nrf54l15/cpuapp myprojects/ZAPHOD
-```
-
-**For BL652 DVK:**
-
-```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
-west build -p always -b bl652_dvk myprojects/ZAPHOD
-```
-
-**For BL653 DVK:**
-
-```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
-west build -p always -b bl653_dvk myprojects/ZAPHOD
-```
-
-**For BL654 DVK:**
-
-```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
+# BL654 DVK
 west build -p always -b bl654_dvk myprojects/ZAPHOD
-```
 
-**For BL654 USB Dongle:**
-
-```bash
-cd /path/to/zephyrproject
-source .venv/bin/activate  # If using venv
-west build -p always -b bl654_usb myprojects/ZAPHOD
+# Lyra 24 DVK P20
+west build -p always -b lyra_24_dvk_p20 myprojects/ZAPHOD
 ```
 
 **For BL5340 DVK (Dual-Core Build):**
@@ -423,7 +421,9 @@ The BL5340 DVK uses a dual-core architecture. You need to build both the applica
 
 How to program the built image onto target hardware.
 
-For most boards (BL54L15 DVK, BL652 DVK, BL653 DVK, BL654 DVK):
+### Single-Core Targets
+
+For single-core boards (BL54L15 DVK variants, BL652 DVK, BL653 DVK, BL654 DVK, Lyra 24 DVK):
 
 **Option 1: Using `west flash` (after building)**
 ```bash
@@ -433,14 +433,25 @@ west flash
 **Option 2: Using `nrfjprog` (for pre-built hex files)**
 
 This method is useful when flashing pre-built release hex files without rebuilding:
+
+For Nordic nRF52/nRF53 boards:
 ```bash
 nrfjprog -f nrf52 --program zaphod_vX.Y.Z_boardname.hex --chiperase --reset
 ```
 
-**Note:** Replace `X.Y.Z` with the actual version number and `boardname` with the board identifier (e.g., `bl654_dvk`, `bl653_dvk`, `bl652_dvk`). For BL54L15 DVK, use `-f nrf54` instead of `-f nrf52`:
+For Nordic nRF54 boards:
 ```bash
-nrfjprog -f nrf54 --program zaphod_vX.Y.Z_bl54l15_dvk.hex --chiperase --reset
+nrfjprog -f nrf54 --program zaphod_vX.Y.Z_boardname.hex --chiperase --reset
 ```
+
+For Silicon Labs boards (e.g., Lyra 24 DVK):
+```bash
+# Use J-Link Commander or J-Flash GUI (see board-specific documentation)
+# west flash may also work depending on board support
+west flash
+```
+
+**Note:** Replace `X.Y.Z` with the actual version number and `boardname` with the board identifier (e.g., `bl654_dvk`, `bl653_dvk`, `bl652_dvk`, `lyra_24_dvk_p20`).
 
 ### BL5340 DVK Special Flashing Instructions
 

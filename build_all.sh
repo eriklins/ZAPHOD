@@ -153,6 +153,7 @@ BOARDS=(
     "bl653_dvk"
     "bl654_dvk"
     "bl654_usb"
+    "lyra_24_dvk_p20"
 )
 
 # Function to extract clean board name for filename
@@ -165,6 +166,8 @@ get_board_name() {
         echo "bl54l15_dvk_nrf54l10"
     elif [[ "$board" == "bl54l15u_dvk/nrf54l15/cpuapp" ]]; then
         echo "bl54l15u_dvk_nrf54l15"
+    elif [[ "$board" == "lyra_24_dvk_p20" ]]; then
+        echo "lyra_24_dvk_p20"
     elif [[ "$board" == *"/"* ]]; then
         # For other multi-part board names, use first part
         echo "${board%%/*}"
