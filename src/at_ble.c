@@ -57,11 +57,15 @@
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/att.h>
 #include <zephyr/bluetooth/gap.h>
+#include <zephyr/bluetooth/hci_types.h>
+#include <zephyr/bluetooth/hci_vs.h>
+#include <zephyr/net_buf.h>
 #if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
 /* Forward declaration for data length extension function */
 int bt_le_set_data_len(struct bt_conn *conn, uint16_t tx_max_len, uint16_t tx_max_time);
 #endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 #include <zephyr/sys/util.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
@@ -1069,6 +1073,148 @@ void at_ble_apply_default_phy_setting(void)
 	bt_conn_le_set_default_phy(mask, mask);
 }
 #endif /* CONFIG_BT_USER_PHY_UPDATE */
+
+/* Nordic vendor-specific handle types for TX power control */
+/* These are always defined so the code compiles, but only used when CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL is enabled */
+#define BT_HCI_VS_LL_HANDLE_TYPE_ADV  0x00  /* Advertising */
+#define BT_HCI_VS_LL_HANDLE_TYPE_SCAN 0x01  /* Scanning */
+#define BT_HCI_VS_LL_HANDLE_TYPE_CONN 0x02  /* Connection */
+
+/* Nordic vendor-specific HCI command opcodes and structures for TX power control */
+/* These are defined in zephyr/bluetooth/hci_vs.h - no need to redefine them */
+
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+/* Set TX power for a specific operation (internal helper)
+ * For Nordic controllers using BT_HCI_OP_VS_WRITE_TX_POWER_LEVEL
+ * If actual_tx_power_out is not NULL, returns the actual TX power set by the controller
+ */
+static int at_ble_set_tx_power_internal(int8_t tx_power, uint8_t handle_type, uint16_t handle, int8_t *actual_tx_power_out)
+{
+	struct bt_hci_cp_vs_write_tx_power_level *cp;
+	struct bt_hci_rp_vs_write_tx_power_level *rp;
+	struct net_buf *buf, *rsp = NULL;
+	int err;
+
+	buf = bt_hci_cmd_alloc(K_FOREVER);
+	if (!buf) {
+		return -ENOMEM;
+	}
+
+	cp = net_buf_add(buf, sizeof(*cp));
+	/* Note: Zephyr's structure has handle_type first, then handle */
+	cp->handle_type = handle_type;
+	cp->handle = sys_cpu_to_le16(handle);
+	cp->tx_power_level = tx_power;
+
+	err = bt_hci_cmd_send_sync(BT_HCI_OP_VS_WRITE_TX_POWER_LEVEL, buf, &rsp);
+	if (err) {
+		if (rsp) {
+			net_buf_unref(rsp);
+		}
+		return err;
+	}
+
+	rp = (void *)rsp->data;
+	if (actual_tx_power_out != NULL) {
+		*actual_tx_power_out = rp->selected_tx_power;
+	}
+	net_buf_unref(rsp);
+	return 0;
+}
+
+/* Get TX power for a specific operation (internal helper)
+ * For Nordic controllers using BT_HCI_OP_VS_READ_TX_POWER_LEVEL
+ * Returns the actual TX power in dBm, or error code on failure
+ */
+static int at_ble_get_tx_power_internal(uint8_t handle_type, uint16_t handle, int8_t *tx_power_out)
+{
+	struct bt_hci_cp_vs_read_tx_power_level *cp;
+	struct bt_hci_rp_vs_read_tx_power_level *rp;
+	struct net_buf *buf, *rsp = NULL;
+	int err;
+
+	if (tx_power_out == NULL) {
+		return -EINVAL;
+	}
+
+	buf = bt_hci_cmd_alloc(K_FOREVER);
+	if (!buf) {
+		return -ENOMEM;
+	}
+
+	cp = net_buf_add(buf, sizeof(*cp));
+	/* Note: Zephyr's structure has handle_type first, then handle */
+	cp->handle_type = handle_type;
+	cp->handle = sys_cpu_to_le16(handle);
+
+	err = bt_hci_cmd_send_sync(BT_HCI_OP_VS_READ_TX_POWER_LEVEL, buf, &rsp);
+	if (err) {
+		if (rsp) {
+			net_buf_unref(rsp);
+		}
+		return err;
+	}
+
+	rp = (void *)rsp->data;
+	/* Check HCI response status */
+	if (rp->status != 0) {
+		net_buf_unref(rsp);
+		return -EIO;
+	}
+	/* Return the actual TX power level from the controller */
+	*tx_power_out = rp->tx_power_level;
+	net_buf_unref(rsp);
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL */
+
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+/* Get current TX power setting
+ * Returns the TX power for advertising (which is the same for all operations)
+ * Returns error code on failure
+ */
+int at_ble_get_tx_power(int8_t *tx_power_out)
+{
+	return at_ble_get_tx_power_internal(BT_HCI_VS_LL_HANDLE_TYPE_ADV, 0, tx_power_out);
+}
+#endif /* CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL */
+
+/* Apply TX power setting from NVS
+ * Sets the same TX power for advertising, scanning, and connections
+ * Returns the actual TX power set by the controller (may differ from requested)
+ * Returns error code on failure
+ */
+int at_ble_apply_tx_power_setting(int8_t *actual_tx_power_out)
+{
+#if !defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+	/* Dynamic TX power control only supported for Nordic controllers */
+	ARG_UNUSED(actual_tx_power_out);
+	return -ENOTSUP;
+#else
+	int32_t tx_power;
+	int err;
+
+	err = at_settings_get("tx_power", &tx_power);
+	if (err != 0) {
+		/* Use default if not set */
+		tx_power = 0; /* AT_SETTINGS_DEFAULT_TX_POWER */
+	}
+
+	/* Apply for advertising (handle 0 for default advertising set) */
+	err = at_ble_set_tx_power_internal((int8_t)tx_power, BT_HCI_VS_LL_HANDLE_TYPE_ADV, 0, actual_tx_power_out);
+	if (err != 0) {
+		return err;
+	}
+	
+	/* Apply for scanning (handle 0 for default scan) - continue even if this fails */
+	(void)at_ble_set_tx_power_internal((int8_t)tx_power, BT_HCI_VS_LL_HANDLE_TYPE_SCAN, 0, NULL);
+	
+	/* Apply for connections (handle 0 means default for future connections) - continue even if this fails */
+	(void)at_ble_set_tx_power_internal((int8_t)tx_power, BT_HCI_VS_LL_HANDLE_TYPE_CONN, 0, NULL);
+	
+	return 0;
+#endif
+}
 
 /* Build auth_cb structure based on iocap setting */
 static void build_auth_cb_from_iocap(struct bt_conn_auth_cb *cb, const char *iocap_str)
@@ -2129,6 +2275,9 @@ int at_ble_init(void)
 	/* Apply fixed passkey setting (if configured) */
 	at_ble_apply_passkey_setting();
 
+	/* Apply TX power setting (for Nordic controllers) */
+	(void)at_ble_apply_tx_power_setting(NULL);
+
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
 	/* Set default PHY to "no preference" to prevent automatic PHY updates after connection */
 	/* This allows manual control via AT+REQPHY command */
@@ -2187,6 +2336,9 @@ int at_ble_scan_start(uint32_t timeout_sec)
 		/* Only 1M PHY - don't set coded option, and ensure NO_1M is not set */
 		/* scan_param.options already doesn't have BT_LE_SCAN_OPT_CODED */
 	}
+
+	/* Apply TX power setting before starting scan */
+	(void)at_ble_apply_tx_power_setting(NULL);
 
 	err = bt_le_scan_start(&scan_param, NULL);
 	if (err) {
@@ -6721,6 +6873,9 @@ int at_ble_adv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t phy
 	adv_param.interval_min = (uint16_t)interval_units;
 	adv_param.interval_max = (uint16_t)interval_units;
 
+	/* Apply TX power setting before starting advertising */
+	(void)at_ble_apply_tx_power_setting(NULL);
+
 	/* Map advertising type string to Zephyr options */
 	/* Note: Zephyr uses bit flags in options field */
 	if (strcmp(adv_type_str, "ADV_IND") == 0) {
@@ -6876,6 +7031,9 @@ int at_ble_eadv_start(const char *adv_type_str, uint32_t interval_ms, uint8_t ph
 	} else {
 		return -EINVAL;
 	}
+
+	/* Apply TX power setting before starting extended advertising */
+	(void)at_ble_apply_tx_power_setting(NULL);
 
 	int err = bt_le_ext_adv_create(&adv_param, NULL, &ext_adv);
 	if (err != 0) {

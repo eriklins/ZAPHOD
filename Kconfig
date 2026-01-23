@@ -67,6 +67,24 @@ config ZAPHOD_MAX_GATT_SUBSCRIPTIONS
 	  active per connection. Higher values require more RAM (approximately 52 bytes
 	  per subscription per connection).
 
+config ZAPHOD_TX_POWER_MIN
+	int "Minimum TX power in dBm"
+	default -20
+	range -40 0
+	help
+	  Minimum BLE TX power setting in dBm. This should match the minimum
+	  supported by the target SoC. Board-specific .conf files can override
+	  this value to match hardware capabilities.
+
+config ZAPHOD_TX_POWER_MAX
+	int "Maximum TX power in dBm"
+	default 8
+	range -20 20
+	help
+	  Maximum BLE TX power setting in dBm. This should match the maximum
+	  supported by the target SoC. Board-specific .conf files can override
+	  this value to match hardware capabilities (e.g., lower for P10 variants).
+
 endmenu
 
 menu "ZAPHOD NFC Configuration"

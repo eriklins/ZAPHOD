@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.5.4, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.6.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 # Table of Contents
 
@@ -18,6 +18,8 @@ Version: 0.5.4, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/ve
      - [Ezurio BL654 DVK](#ezurio-bl654-dvk)
      - [Ezurio BL654 USB Dongle](#ezurio-bl654-usb-dongle)
      - [Ezurio Lyra 24 DVK P20](#ezurio-lyra-24-dvk-p20)
+     - [Ezurio Lyra 24 DVK P10](#ezurio-lyra-24-dvk-p10)
+     - [Ezurio Lyra 24 DVK S10](#ezurio-lyra-24-dvk-s10)
 - [Project Structure](#project-structure)
 - [Configuration](#configuration)
 - [Building and Flashing](#building-and-flashing)
@@ -238,6 +240,40 @@ Silicon Labs EFR32BG24-based DVK; supports coded/2M PHY with high memory capacit
 - **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
 - **Note**: High-RAM board (256 KB RAM, 1536 KB flash) with Silicon Labs Bluetooth stack. Supports LE Coded PHY and 2M PHY. Console/logging moved to EUSART0 (PB1/PB2) to free USART0 for AT commands. NFC is not supported on this board.
 
+### Ezurio Lyra 24 DVK P10
+
+Silicon Labs EFR32BG24-based DVK; supports coded/2M PHY with high memory capacity. Lower TX power variant compared to P20.
+
+- **Board**: Ezurio Lyra 24 DVK P10 (lyra_24_dvk_p10)
+- **Hex file name**: `zaphod_vX.Y.Z_lyra_24_dvk_p10.hex`
+- **SoC**: Silicon Labs EFR32BG24 (EFR32MG24BxxxF1536)
+- **UART**: USART0
+  - **TX**: PA0
+  - **RX**: PA7
+  - **RTS**: PA4
+  - **CTS**: PA5
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART, RTS/CTS controlled as GPIOs)
+- **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: High-RAM board (256 KB RAM, 1536 KB flash) with Silicon Labs Bluetooth stack. Supports LE Coded PHY and 2M PHY. Lower TX power compared to P20 variant. Console/logging moved to EUSART0 (PB1/PB2) to free USART0 for AT commands. NFC is not supported on this board.
+
+### Ezurio Lyra 24 DVK S10
+
+Silicon Labs EFR32BG24-based DVK; supports coded/2M PHY with high memory capacity. Lower TX power variant compared to P20.
+
+- **Board**: Ezurio Lyra 24 DVK S10 (lyra_24_dvk_s10)
+- **Hex file name**: `zaphod_vX.Y.Z_lyra_24_dvk_s10.hex`
+- **SoC**: Silicon Labs EFR32BG24 (EFR32MG24BxxxF1536)
+- **UART**: USART0
+  - **TX**: PA0
+  - **RX**: PA7
+  - **RTS**: PA4
+  - **CTS**: PA5
+- **Baud Rate**: 115200
+- **Flow Control**: Disabled (3-wire UART, RTS/CTS controlled as GPIOs)
+- **Limits**: 16 conn, 16 svc, 48 chars, 48 descs, 8 subs
+- **Note**: High-RAM board (256 KB RAM, 1536 KB flash) with Silicon Labs Bluetooth stack. Supports LE Coded PHY and 2M PHY. Lower TX power compared to P20 variant. Console/logging moved to EUSART0 (PB1/PB2) to free USART0 for AT commands. NFC is not supported on this board.
+
 # Project Structure
 
 ```
@@ -260,7 +296,11 @@ ZAPHOD/
 │   ├── bl654_usb_nrf52840.conf                # Board config for BL654 USB
 │   ├── bl654_usb_nrf52840.overlay             # Devicetree overlay for BL654 USB
 │   ├── lyra_24_dvk_p20.conf                   # Board config for Lyra 24 DVK P20
-│   └── lyra_24_dvk_p20.overlay                # Devicetree overlay for Lyra 24 DVK P20
+│   ├── lyra_24_dvk_p20.overlay                # Devicetree overlay for Lyra 24 DVK P20
+│   ├── lyra_24_dvk_p10.conf                   # Board config for Lyra 24 DVK P10
+│   ├── lyra_24_dvk_p10.overlay                # Devicetree overlay for Lyra 24 DVK P10
+│   ├── lyra_24_dvk_s10.conf                   # Board config for Lyra 24 DVK S10
+│   └── lyra_24_dvk_s10.overlay                # Devicetree overlay for Lyra 24 DVK S10
 ├── configs/
 │   └── nrf5340_cpunet_zaphod-bt_ll_sw_split.conf  # Network core config for BL5340 DVK dual-core build
 ├── doc/
@@ -356,7 +396,7 @@ This will build hex files for all boards and generate PDF documentation. Use `./
 
 **Manual Build (Single-Core Targets):**
 
-For single-core boards (BL54L15 DVK variants, BL652 DVK, BL653 DVK, BL654 DVK, BL654 USB, Lyra 24 DVK), use the following build command pattern:
+For single-core boards (BL54L15 DVK variants, BL652 DVK, BL653 DVK, BL654 DVK, BL654 USB, Lyra 24 DVK P20/P10/S10), use the following build command pattern:
 
 ```bash
 cd /path/to/zephyrproject
@@ -374,6 +414,8 @@ west build -p always -b <board_name> myprojects/ZAPHOD
 - `bl654_dvk` - BL654 DVK
 - `bl654_usb` - BL654 USB Dongle
 - `lyra_24_dvk_p20` - Lyra 24 DVK P20
+- `lyra_24_dvk_p10` - Lyra 24 DVK P10
+- `lyra_24_dvk_s10` - Lyra 24 DVK S10
 
 **Note for NFC-enabled builds:** For boards with NFC support (BL54L15 DVK, BL653 DVK, BL654 DVK), you must point the build system to Nordic's nrfxlib NFC module from NCS before building:
 
@@ -394,6 +436,12 @@ west build -p always -b bl654_dvk myprojects/ZAPHOD
 
 # Lyra 24 DVK P20
 west build -p always -b lyra_24_dvk_p20 myprojects/ZAPHOD
+
+# Lyra 24 DVK P10
+west build -p always -b lyra_24_dvk_p10 myprojects/ZAPHOD
+
+# Lyra 24 DVK S10
+west build -p always -b lyra_24_dvk_s10 myprojects/ZAPHOD
 ```
 
 **For BL5340 DVK (Dual-Core Build):**
@@ -423,7 +471,7 @@ How to program the built image onto target hardware.
 
 ### Single-Core Targets
 
-For single-core boards (BL54L15 DVK variants, BL652 DVK, BL653 DVK, BL654 DVK, Lyra 24 DVK):
+For single-core boards (BL54L15 DVK variants, BL652 DVK, BL653 DVK, BL654 DVK, Lyra 24 DVK P20/P10/S10):
 
 **Option 1: Using `west flash` (after building)**
 ```bash
@@ -451,7 +499,7 @@ For Silicon Labs boards (e.g., Lyra 24 DVK):
 west flash
 ```
 
-**Note:** Replace `X.Y.Z` with the actual version number and `boardname` with the board identifier (e.g., `bl654_dvk`, `bl653_dvk`, `bl652_dvk`, `lyra_24_dvk_p20`).
+**Note:** Replace `X.Y.Z` with the actual version number and `boardname` with the board identifier (e.g., `bl654_dvk`, `bl653_dvk`, `bl652_dvk`, `lyra_24_dvk_p20`, `lyra_24_dvk_p10`, `lyra_24_dvk_s10`).
 
 ### BL5340 DVK Special Flashing Instructions
 

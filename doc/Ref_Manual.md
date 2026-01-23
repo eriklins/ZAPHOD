@@ -2,7 +2,7 @@
 
 A Zephyr-based AT command interface application for BLE modules.
 
-Version: 0.5.4, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
+Version: 0.6.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
 **Quick Start Guide**: See the [ZAPHOD Quick Start Guide](https://github.com/eriklins/ZAPHOD/blob/main/doc/QSG.md) for a comprehensive introduction with command sequences for common use-cases.
 
@@ -94,6 +94,10 @@ Query runtime/device info and supported capabilities.
      - `max_mtu` - Returns maximum MTU size that will be requested during MTU exchange (in bytes)
      - `dle_supported` - Returns `1` if Data Length Extension (DLE) is supported, `0` otherwise (only available if `CONFIG_BT_USER_DATA_LEN_UPDATE` is enabled)
      - `max_dle` - Returns maximum Data Length Extension (DLE) size that will be requested (in bytes, from `CONFIG_BT_CTLR_DATA_LENGTH_MAX`). Returns `0` if DLE is not supported (config not set)
+     - `tx_power` - Returns the actual TX power currently set by the BLE controller (in dBm) *(only available on Nordic controllers with dynamic TX power support)*
+       - This reads the actual TX power from the controller via HCI command, which may differ from the requested value due to controller rounding to supported power levels
+       - Example: `ATI tx_power` returns `4` if the controller is currently set to 4 dBm
+       - **Note:** This command is not available on Silicon Labs controllers (e.g., Lyra 24)
 
 ### Set Configration Parameters
 
@@ -127,7 +131,13 @@ Set or query persistent configuration values (ATS).
   - `scan_window` - BLE scan window (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be <= scan_interval)
   - `scan_interval_coded` - BLE scan interval for coded PHY (in units of 0.625ms, default: 96 = 60ms, range: 4-16384)
   - `scan_window_coded` - BLE scan window for coded PHY (in units of 0.625ms, default: 48 = 30ms, range: 4-16384, must be <= scan_interval_coded)
-  - `tx_power` - BLE TX power (in dBm, default: 0, range: -20 to +8)
+  - `tx_power` - BLE TX power (in dBm, default: 0, range: board-specific, see `ATS tx_power?` for limits) *(only available on Nordic controllers with dynamic TX power support)*
+     - The valid range depends on the target board/SoC capabilities
+     - Common ranges: nRF52 series (-20 to +4 dBm), nRF53/nRF54 series (-40 to +8 dBm), nRF5340 (-40 to +3 dBm)
+     - Use `ATS tx_power?` to query the valid range for your board
+     - The setting is applied immediately when changed (no reset required)
+     - Use `ATI tx_power` to read the actual TX power currently set by the controller (may differ from requested value due to rounding)
+     - **Note:** This setting is not available on Silicon Labs controllers (e.g., Lyra 24). On those platforms, TX power is controlled by the Silicon Labs Bluetooth stack defaults.
   - `slave_latency` - BLE connection slave latency (default: 0, range: 0-499)
   - `conn_timeout` - BLE connection creation timeout (in seconds, default: 30, range: 1-655)
   - `sup_timeout` - BLE connection supervision timeout (in units of 10ms, default: 400 = 4000ms, range: 10-3200)

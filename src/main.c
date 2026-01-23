@@ -848,9 +848,15 @@ static void at_process_command(const char *cmd)
 
 		/* If "ATI ?" is requested, list available info keys */
 		if (*param_str == '?') {
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+			static const char info_keys[] =
+				"name, board, app_ver, zep_ver, ble_mac, phys, "
+				"max_conn, max_paired, max_mtu, dle_supported, tx_power";
+#else
 			static const char info_keys[] =
 				"name, board, app_ver, zep_ver, ble_mac, phys, "
 				"max_conn, max_paired, max_mtu, dle_supported";
+#endif
 			at_uart_send_line(info_keys);
 			return;
 		}
@@ -1014,6 +1020,29 @@ static void at_process_command(const char *cmd)
 #endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 			return;
 		}
+
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+		if (strcmp(key_buf, "tx_power") == 0) {
+			int8_t tx_power;
+			int err = at_ble_get_tx_power(&tx_power);
+			if (err == 0) {
+				char tx_power_str[8];
+				snprintf(tx_power_str, sizeof(tx_power_str), "%d", tx_power);
+				at_uart_send_line(tx_power_str);
+			} else {
+				/* If getting TX power fails, return stored setting */
+				int32_t stored_tx_power;
+				if (at_settings_get("tx_power", &stored_tx_power) == 0) {
+					char tx_power_str[8];
+					snprintf(tx_power_str, sizeof(tx_power_str), "%ld", (long)stored_tx_power);
+					at_uart_send_line(tx_power_str);
+				} else {
+					at_uart_send_line("ERROR");
+				}
+			}
+			return;
+		}
+#endif
 
 		/* Unknown parameter key */
 		at_uart_send_line("ERROR");
@@ -1318,6 +1347,12 @@ static void at_process_command(const char *cmd)
 					at_uart_send_line("ERROR");
 					return;
 				}
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+				/* If tx_power was changed, apply the new setting immediately */
+				if (strcmp(name_buf, "tx_power") == 0) {
+					(void)at_ble_apply_tx_power_setting(NULL);
+				}
+#endif
 				at_uart_send_line("OK");
 				return;
 			}

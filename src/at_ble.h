@@ -115,6 +115,15 @@ void at_ble_apply_gpio_ovfl_setting(void);
 void at_ble_apply_vsp_discon_setting(void);
 /* Apply passkey setting from ATS configuration */
 void at_ble_apply_passkey_setting(void);
+/* Apply TX power setting from ATS configuration
+ * Returns the actual TX power set by the controller (may differ from requested)
+ * Returns error code on failure
+ */
+int at_ble_apply_tx_power_setting(int8_t *actual_tx_power_out);
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+/* Get current TX power from controller (returns actual TX power in dBm) */
+int at_ble_get_tx_power(int8_t *tx_power_out);
+#endif /* CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL */
 /* Trigger GPIO overflow indicator (called from UART overflow detection) */
 void at_ble_trigger_gpio_ovfl(void);
 /* Apply vsp_autoconnect setting from ATS configuration */

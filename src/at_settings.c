@@ -49,7 +49,7 @@
 #define AT_SETTINGS_DEFAULT_SCAN_WINDOW   BT_GAP_SCAN_FAST_WINDOW
 #define AT_SETTINGS_DEFAULT_SCAN_INTERVAL_CODED BT_GAP_SCAN_FAST_INTERVAL
 #define AT_SETTINGS_DEFAULT_SCAN_WINDOW_CODED   BT_GAP_SCAN_FAST_WINDOW
-/* TX power: nRF54L15 supports -20 to +8 dBm, default 0 dBm */
+/* TX power: Default 0 dBm (board-specific min/max from Kconfig) */
 #define AT_SETTINGS_DEFAULT_TX_POWER 0  /* 0 dBm */
 /* Slave latency: BLE connection latency (0 to 499 per Bluetooth spec) */
 #define AT_SETTINGS_DEFAULT_SLAVE_LATENCY 0  /* 0 (no latency) */
@@ -108,10 +108,10 @@ static const char *const iocap_valid_values[] = {
 #define AT_SETTINGS_MAX_SCAN_INTERVAL_CODED 0x4000  /* 10.24s */
 #define AT_SETTINGS_MIN_SCAN_WINDOW_CODED   0x0004  /* 2.5ms */
 #define AT_SETTINGS_MAX_SCAN_WINDOW_CODED   0x4000  /* 10.24s (but should be <= interval) */
-/* TX power: nRF54L15 range is -20 to +8 dBm (signed int8_t) */
-/* Source: Nordic nRF54L15 datasheet - up to +8 dBm TX power */
-#define AT_SETTINGS_MIN_TX_POWER -20  /* -20 dBm */
-#define AT_SETTINGS_MAX_TX_POWER 8    /* +8 dBm */
+/* TX power: Board-specific limits from Kconfig */
+/* Defaults: -20 to +8 dBm, but can be overridden per board */
+#define AT_SETTINGS_MIN_TX_POWER CONFIG_ZAPHOD_TX_POWER_MIN
+#define AT_SETTINGS_MAX_TX_POWER CONFIG_ZAPHOD_TX_POWER_MAX
 /* Slave latency: BLE connection latency range (0 to 499 per Bluetooth spec) */
 /* Source: BT_HCI_LE_PERIPHERAL_LATENCY_MAX = 0x01F3 = 499 */
 #define AT_SETTINGS_MIN_SLAVE_LATENCY 0    /* 0 (no latency) */
@@ -171,12 +171,14 @@ static const struct setting_metadata settings_metadata[] = {
 		.max_value = AT_SETTINGS_MAX_SCAN_WINDOW_CODED,
 		.default_value = AT_SETTINGS_DEFAULT_SCAN_WINDOW_CODED,
 	},
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
 	{
 		.name = "tx_power",
 		.min_value = AT_SETTINGS_MIN_TX_POWER,
 		.max_value = AT_SETTINGS_MAX_TX_POWER,
 		.default_value = AT_SETTINGS_DEFAULT_TX_POWER,
 	},
+#endif
 	{
 		.name = "slave_latency",
 		.min_value = AT_SETTINGS_MIN_SLAVE_LATENCY,
