@@ -38,8 +38,8 @@
 #include <stdbool.h>
 
 #include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
 #include <nrfx.h>
+#include "at_uart.h"
 
 /* Nordic nrfxlib NFC header. This comes from the external nrfxlib module
  * (e.g. from an nRF Connect SDK installation), and is only required when
@@ -110,29 +110,26 @@ static void at_nfc_callback(void *context,
 	switch (event) {
 	case NFC_T2T_EVENT_FIELD_ON:
 		if (at_nfc_event_enabled) {
-			extern void at_uart_send_line(const char *line);
 			at_uart_send_line("NFC FIELD_ON");
 		}
 		break;
 	case NFC_T2T_EVENT_FIELD_OFF:
 		if (at_nfc_event_enabled) {
-			extern void at_uart_send_line(const char *line);
 			at_uart_send_line("NFC FIELD_OFF");
 		}
 		break;
 	case NFC_T2T_EVENT_DATA_READ:
 		if (at_nfc_event_enabled) {
-			extern void at_uart_send_line(const char *line);
 			at_uart_send_line("NFC DATA_READ");
 		}
 		break;
 	case NFC_T2T_EVENT_STOPPED:
 		if (at_nfc_event_enabled) {
-			extern void at_uart_send_line(const char *line);
 			at_uart_send_line("NFC STOPPED");
 		}
 		break;
 	case NFC_T2T_EVENT_NONE:
+		break;
 	default:
 		break;
 	}
@@ -288,7 +285,6 @@ int at_nfc_init(void)
 
 	err = nfc_t2t_setup(at_nfc_callback, NULL);
 	if ((err != 0) && (err != (int)NRFX_SUCCESS)) {
-		printk("NFC: nfc_t2t_setup() failed, err=0x%08x\n", (unsigned int)err);
 		return err;
 	}
 
@@ -431,7 +427,7 @@ int at_nfc_clear(void)
 	at_nfc_reset_records();
 	at_nfc_payload_valid = false;
 	at_nfc_ndef_len = 0U;
-
+	at_nfc_record_count = 0U;
 	return 0;
 }
 
@@ -442,20 +438,16 @@ int at_nfc_register_payload(void)
 
 	err = at_nfc_encode(at_nfc_ndef_buf, &len);
 	if (err != 0) {
-		printk("NFC: encode failed, err=%d\n", err);
 		return err;
 	}
 
 	err = nfc_t2t_payload_set(at_nfc_ndef_buf, len);
 	if ((err != 0) && (err != (int)NRFX_SUCCESS)) {
-		printk("NFC: nfc_t2t_payload_set() failed, err=0x%08x\n", (unsigned int)err);
 		return err;
 	}
 
 	at_nfc_ndef_len = len;
 	at_nfc_payload_valid = true;
-
-	printk("NFC: payload registered, len=%u\n", (unsigned int)len);
 
 	return 0;
 }
@@ -467,19 +459,16 @@ int at_nfc_start(void)
 	if (!at_nfc_payload_valid) {
 		err = at_nfc_register_payload();
 		if (err != 0) {
-			printk("NFC: start failed, register_payload err=%d\n", err);
 			return err;
 		}
 	}
 
 	err = nfc_t2t_emulation_start();
 	if ((err != 0) && (err != (int)NRFX_SUCCESS)) {
-		printk("NFC: nfc_t2t_emulation_start() failed, err=0x%08x\n", (unsigned int)err);
 		return err;
 	}
 
 	at_nfc_started = true;
-	printk("NFC: emulation started\n");
 	return 0;
 }
 
@@ -493,12 +482,10 @@ int at_nfc_stop(void)
 	 */
 	err = nfc_t2t_emulation_stop();
 	if ((err != 0) && (err != (int)NRFX_SUCCESS)) {
-		printk("NFC: nfc_t2t_emulation_stop() failed, err=0x%08x\n", (unsigned int)err);
 		return err;
 	}
 
 	at_nfc_started = false;
-	printk("NFC: emulation stopped\n");
 	return 0;
 }
 

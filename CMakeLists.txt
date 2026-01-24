@@ -39,14 +39,13 @@ target_sources_ifdef(CONFIG_ZAPHOD_NFC_T2T app PRIVATE
 
 if(CONFIG_ZAPHOD_NFC_T2T)
   # Base directory for Nordic's nRF Connect SDK (NCS). This lets us
-  # switch between different NCS versions (e.g. v3.1.1, v3.2.0) just by
+  # switch between different NCS versions (e.g. v3.2.1, v3.1.1) just by
   # changing the NRF_NCS_BASE environment variable, without touching
   # this CMake file.
   set(NRF_NCS_BASE $ENV{NRF_NCS_BASE})
   if(NOT NRF_NCS_BASE)
-    # Default to NCS v3.1.1 to rule out possible regressions in newer
-    # NCS versions. Override by exporting NRF_NCS_BASE if needed.
-    set(NRF_NCS_BASE "/opt/nordic/ncs/v3.1.1")
+    # Default to NCS v3.2.1. Override by exporting NRF_NCS_BASE if needed.
+    set(NRF_NCS_BASE "/opt/nordic/ncs/v3.2.1")
   endif()
 
   set(NRF_NCS_NRFXLIB_DIR "${NRF_NCS_BASE}/nrfxlib")

@@ -100,7 +100,7 @@ QSG_FILE="${PROJECT_ROOT}/doc/QSG.md"
 # This is safe for all boards: on builds that do not enable NFC
 # (CONFIG_ZAPHOD_NFC_T2T=n), nrfxlib NFC is not pulled into the app.
 if [ -z "$NRF_NCS_BASE" ]; then
-    NRF_NCS_BASE="/opt/nordic/ncs/v3.1.1"
+    NRF_NCS_BASE="/opt/nordic/ncs/v3.2.1"
 fi
 export NRF_NCS_BASE
 export ZEPHYR_EXTRA_MODULES="$NRF_NCS_BASE/nrfxlib"
@@ -149,7 +149,7 @@ BOARDS=(
     "bl54l15_dvk/nrf54l10/cpuapp"
     "bl54l15u_dvk/nrf54l15/cpuapp"
     "bl5340_dvk/nrf5340/cpuapp"
-    "bl652_dvk"
+#    "bl652_dvk"
     "bl653_dvk"
     "bl654_dvk"
     "bl654_usb"
