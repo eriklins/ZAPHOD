@@ -544,16 +544,14 @@ The BL654 USB dongle does not have a built-in SWD debugger and uses a preloaded 
 
 **Flashing Steps:**
 
+A pre-built DFU update package ZIP is available along with each [release](https://github.com/eriklins/ZAPHOD/releases). You can download this and proceed with step 3. 
+
 1. **Build the application** (if not already built):
    ```bash
    west build -p always -b bl654_usb myprojects/ZAPHOD
    ```
 
-2. **Enter bootloader mode:**
-   - Press the RESET button (located in a tiny hole on the logo side of the USB adapter)
-   - The blue LED will start a fade pattern, indicating the bootloader is active
-
-3. **Create a ZIP package for the bootloader:**
+2. **Create a ZIP package for the bootloader:**
    ```bash
    nrfutil nrf5sdk-tools pkg generate \
      --hw-version 52 \
@@ -562,6 +560,10 @@ The BL654 USB dongle does not have a built-in SWD debugger and uses a preloaded 
      --application-version 1 \
      zaphod.zip
    ```
+
+3. **Enter bootloader mode:**
+   - Press the RESET button (located in a tiny hole on the logo side of the USB adapter)
+   - The blue LED will start a fade pattern, indicating the bootloader is active
 
 4. **Flash the package via USB serial:**
    ```bash

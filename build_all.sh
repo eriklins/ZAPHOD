@@ -258,6 +258,35 @@ else
         # Copy hex file to releases directory
         cp "$HEX_SOURCE" "$dest_file"
         echo "  -> Copied to $dest_file"
+
+        # For BL654 USB dongle: generate USB-DFU update package ZIP in releases/
+        # (used by the onboard USB bootloader via nrfutil dfu usb-serial).
+        if [ "$board_name" = "bl654_usb" ]; then
+            DFU_ZIP="${RELEASES_DIR}/zaphod_v${VERSION}_${board_name}_dfu.zip"
+
+            if command -v nrfutil >/dev/null 2>&1; then
+                # Remove existing ZIP if it exists
+                if [ -f "$DFU_ZIP" ]; then
+                    rm "$DFU_ZIP"
+                fi
+
+                echo "  -> Creating DFU package: $DFU_ZIP"
+                nrfutil nrf5sdk-tools pkg generate \
+                    --hw-version 52 \
+                    --sd-req=0x00 \
+                    --application "$HEX_SOURCE" \
+                    --application-version 1 \
+                    "$DFU_ZIP"
+
+                if [ -f "$DFU_ZIP" ]; then
+                    echo "  -> DFU package created"
+                else
+                    echo "Warning: DFU package creation may have failed (file not found)"
+                fi
+            else
+                echo "Note: Skipping DFU package creation for bl654_usb (nrfutil not found)"
+            fi
+        fi
         echo ""
     done
     
