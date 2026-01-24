@@ -156,6 +156,7 @@ Nordic nRF52832-based DVK; constrained RAM, no coded/2M PHY support.
 - **Flow Control**: Disabled (3-wire UART)
 - **Limits**: 1 conn, 3 svc, 8 chars, 8 descs, 2 subs
 - **Note**: Very low-RAM board (64 KB) with minimal configuration (1 connection, very conservative GATT cache). Coded PHY and 2M PHY are not supported by nRF52832 and are disabled.
+- **Note**: Support dropped after v0.5.4 due to RAM constraints for new features.
 
 ### Ezurio BL653 DVK
 

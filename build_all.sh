@@ -92,9 +92,13 @@ cd "$ZEPHYR_ROOT"
 
 HEX_SOURCE="build/zephyr/zephyr.hex"
 PROJECT_ROOT="$ZEPHYR_ROOT/$PROJECT_DIR"
+RELEASES_DIR="${PROJECT_ROOT}/releases"
 README_FILE="${PROJECT_ROOT}/README.md"
 REF_MANUAL_FILE="${PROJECT_ROOT}/doc/Ref_Manual.md"
 QSG_FILE="${PROJECT_ROOT}/doc/QSG.md"
+
+# Create releases directory if it doesn't exist
+mkdir -p "$RELEASES_DIR"
 
 # Configure Nordic nrfxlib NFC module path for NFC-enabled builds.
 # This is safe for all boards: on builds that do not enable NFC
@@ -227,7 +231,7 @@ else
             # Copy network core hex file
             CPUNET_HEX="build/zephyr/zephyr.hex"
             if [ -f "$CPUNET_HEX" ]; then
-                dest_file_cpunet="${PROJECT_ROOT}/zaphod_v${VERSION}_${board_name}_cpunet.hex"
+                dest_file_cpunet="${RELEASES_DIR}/zaphod_v${VERSION}_${board_name}_cpunet.hex"
                 cp "$CPUNET_HEX" "$dest_file_cpunet"
                 echo "  -> Copied network core hex to $dest_file_cpunet"
             else
@@ -248,17 +252,17 @@ else
             continue
         fi
         
-        # Create destination filename in project root
-        dest_file="${PROJECT_ROOT}/zaphod_v${VERSION}_${board_name}.hex"
+        # Create destination filename in releases directory
+        dest_file="${RELEASES_DIR}/zaphod_v${VERSION}_${board_name}.hex"
         
-        # Copy hex file to project root
+        # Copy hex file to releases directory
         cp "$HEX_SOURCE" "$dest_file"
         echo "  -> Copied to $dest_file"
         echo ""
     done
     
-    echo "Build complete! Hex files are in $PROJECT_ROOT/"
-    ls -lh "${PROJECT_ROOT}"/zaphod_v*.hex 2>/dev/null || echo "No hex files found."
+    echo "Build complete! Hex files are in $RELEASES_DIR/"
+    ls -lh "${RELEASES_DIR}"/zaphod_v*.hex 2>/dev/null || echo "No hex files found."
     echo ""
 fi
 
@@ -273,7 +277,7 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
     # Generate Reference Manual PDF from doc/Ref_Manual.md
     if [ -f "$REF_MANUAL_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
         echo "Generating PDF reference manual..."
-        pandoc doc/Ref_Manual.md -o "ZAPHOD_Ref_Manual_v${VERSION}.pdf" \
+        pandoc doc/Ref_Manual.md -o "${RELEASES_DIR}/ZAPHOD_Ref_Manual_v${VERSION}.pdf" \
             --pdf-engine=xelatex \
             --lua-filter=doc/color-inline-code.lua \
             -H doc/pandoc-header.tex \
@@ -286,7 +290,7 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
             -V parskip=full \
             -V linestretch=1.2
         
-        if [ -f "ZAPHOD_Ref_Manual_v${VERSION}.pdf" ]; then
+        if [ -f "${RELEASES_DIR}/ZAPHOD_Ref_Manual_v${VERSION}.pdf" ]; then
             echo "  -> Generated ZAPHOD_Ref_Manual_v${VERSION}.pdf"
         else
             echo "Warning: Reference manual PDF generation may have failed"
@@ -298,7 +302,7 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
     # Generate Quick Start Guide PDF from doc/QSG.md
     if [ -f "$QSG_MD_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
         echo "Generating PDF quick start guide..."
-        pandoc doc/QSG.md -o "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" \
+        pandoc doc/QSG.md -o "${RELEASES_DIR}/ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" \
             --pdf-engine=xelatex \
             --lua-filter=doc/color-inline-code.lua \
             -H doc/pandoc-header.tex \
@@ -311,7 +315,7 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
             -V parskip=full \
             -V linestretch=1.2
         
-        if [ -f "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
+        if [ -f "${RELEASES_DIR}/ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
             echo "  -> Generated ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf"
         else
             echo "Warning: Quick start guide PDF generation may have failed"
@@ -323,7 +327,7 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
     # Generate README PDF from README.md
     if [ -f "$README_FILE" ] && [ -f "$LUA_FILTER" ] && [ -f "$HEADER_FILE" ]; then
         echo "Generating PDF README..."
-        pandoc README.md -o "ZAPHOD_README_v${VERSION}.pdf" \
+        pandoc README.md -o "${RELEASES_DIR}/ZAPHOD_README_v${VERSION}.pdf" \
             --pdf-engine=xelatex \
             --lua-filter=doc/color-inline-code.lua \
             -H doc/pandoc-header.tex \
@@ -336,7 +340,7 @@ if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
             -V parskip=full \
             -V linestretch=1.2
         
-        if [ -f "ZAPHOD_README_v${VERSION}.pdf" ]; then
+        if [ -f "${RELEASES_DIR}/ZAPHOD_README_v${VERSION}.pdf" ]; then
             echo "  -> Generated ZAPHOD_README_v${VERSION}.pdf"
         else
             echo "Warning: README PDF generation may have failed"
@@ -352,8 +356,7 @@ fi
 # Create ZIP file with PDFs and hex files (only if not in PDF-only mode)
 if [ "$PDF_ONLY" = false ]; then
     if command -v zip >/dev/null 2>&1; then
-        ZIP_NAME="ZAPHOD_v${VERSION}.zip"
-        cd "$PROJECT_ROOT"
+        ZIP_NAME="${RELEASES_DIR}/ZAPHOD_v${VERSION}.zip"
         
         # Remove existing ZIP if it exists
         if [ -f "$ZIP_NAME" ]; then
@@ -364,26 +367,28 @@ if [ "$PDF_ONLY" = false ]; then
         FILES_TO_ZIP=()
         
         # Add PDFs if they exist
-        if [ -f "ZAPHOD_Ref_Manual_v${VERSION}.pdf" ]; then
-            FILES_TO_ZIP+=("ZAPHOD_Ref_Manual_v${VERSION}.pdf")
+        if [ -f "${RELEASES_DIR}/ZAPHOD_Ref_Manual_v${VERSION}.pdf" ]; then
+            FILES_TO_ZIP+=("releases/ZAPHOD_Ref_Manual_v${VERSION}.pdf")
         fi
-        if [ -f "ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
-            FILES_TO_ZIP+=("ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf")
+        if [ -f "${RELEASES_DIR}/ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf" ]; then
+            FILES_TO_ZIP+=("releases/ZAPHOD_Quick_Start_Guide_v${VERSION}.pdf")
         fi
-        if [ -f "ZAPHOD_README_v${VERSION}.pdf" ]; then
-            FILES_TO_ZIP+=("ZAPHOD_README_v${VERSION}.pdf")
+        if [ -f "${RELEASES_DIR}/ZAPHOD_README_v${VERSION}.pdf" ]; then
+            FILES_TO_ZIP+=("releases/ZAPHOD_README_v${VERSION}.pdf")
         fi
         
         # Add all hex files
-        for hex_file in zaphod_v*.hex; do
+        for hex_file in "${RELEASES_DIR}"/zaphod_v*.hex; do
             if [ -f "$hex_file" ]; then
-                FILES_TO_ZIP+=("$hex_file")
+                hex_filename=$(basename "$hex_file")
+                FILES_TO_ZIP+=("releases/$hex_filename")
             fi
         done
         
         # Create ZIP if we have files to add
         if [ ${#FILES_TO_ZIP[@]} -gt 0 ]; then
             echo "Creating ZIP file: $ZIP_NAME"
+            cd "$PROJECT_ROOT"
             zip -q "$ZIP_NAME" "${FILES_TO_ZIP[@]}"
             if [ -f "$ZIP_NAME" ]; then
                 echo "  -> Created $ZIP_NAME with ${#FILES_TO_ZIP[@]} file(s)"
