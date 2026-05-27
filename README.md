@@ -131,10 +131,10 @@ Nordic nRF54L15-based DVK (USB variant); supports coded/2M PHY and extended adve
 - **Hex file name**: `zaphod_vX.Y.Z_bl54l15u_dvk_nrf54l15.hex`
 - **SoC**: Nordic nRF54L15 (Application MCU)
 - **UART**: UART0 (mapped to UART30 in devicetree)
-  - **TX**: P0.00 (pin 17)
-  - **RX**: P0.01 (pin 18)
-  - **RTS**: P0.02 (pin 19)
-  - **CTS**: P0.03 (pin 36)
+  - **TX**: P0.00 (pin 38)
+  - **RX**: P0.01 (pin 35)
+  - **RTS**: P0.02 (pin 30)
+  - **CTS**: P0.03 (pin 33)
 - **Baud Rate**: 115200
 - **Flow Control**: Disabled (3-wire UART)
 - **Limits**: 12 conn, 16 svc, 48 chars, 48 descs, 8 subs
