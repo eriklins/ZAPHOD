@@ -4,6 +4,8 @@ A Zephyr-based AT command interface application for BLE modules.
 
 Version: 0.6.2, Author: Erik Lins  <!-- Auto-updated by build_all.sh from src/version.h -->
 
+**See the new fork [ZAPHOD-NCS](https://github.com/eriklins/ZAPHOD_NCS) which moves from upstream Zephyr to nRF Connect SDK. It drops support for Lyra targets but adds DFU FOTA and DFU UART bootloader functionality to certain target platforms.**
+
 # Table of Contents
 
 - [Overview](#overview)
